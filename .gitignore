@@ -1,0 +1,73 @@
+# ── Output folders (scan results) ────────────────────────────────────────────
+# Each scan creates a folder named after the target domain — ignore them all
+*/subdomains.txt
+*/domains.txt
+*/all_endpoints.txt
+*/excluded_endpoints.txt
+*/sensitive_files.txt
+*/alive_endpoints.txt
+
+# Ignore any folder that looks like a domain output
+*.com/
+*.net/
+*.org/
+*.io/
+*.co/
+*.dev/
+
+# ── API keys / secrets ────────────────────────────────────────────────────────
+.env
+.env.*
+*.key
+config.yaml
+config.yml
+secrets.txt
+api_keys.txt
+
+# ── Python ────────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.pyc
+.Python
+build/
+dist/
+*.egg-info/
+*.egg
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.tox/
+venv/
+env/
+.venv/
+pip-log.txt
+pip-delete-this-directory.txt
+
+# ── Go ────────────────────────────────────────────────────────────────────────
+vendor/
+*.exe
+*.out
+
+# ── Temp files ────────────────────────────────────────────────────────────────
+*.tmp
+*.temp
+*.log
+*.bak
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# ── IDE / editor ──────────────────────────────────────────────────────────────
+.idea/
+.vscode/
+*.sublime-project
+*.sublime-workspace
+
+# ── wordlists (large files — install via script instead) ─────────────────────
+wordlists/
+resolvers/
+*.txt.bak

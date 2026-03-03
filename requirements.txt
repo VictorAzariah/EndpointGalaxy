@@ -1,0 +1,17 @@
+# EndpointGalaxy Python dependencies
+# Install with: pip3 install -r requirements.txt --break-system-packages
+
+# Core HTTP client — used for all API requests and alive checks
+httpx>=0.24.0
+
+# Domain parsing and TLD extraction
+tldextract>=3.4.0
+
+# Colored terminal output
+colorama>=0.4.6
+
+# DNS library — used for zone transfer (AXFR) attempts
+dnspython>=2.3.0
+
+# Used by theHarvester integration
+requests>=2.28.0
