@@ -1,6 +1,6 @@
 # Installation Guide
 
-EndpointGalaxy (`pathplunderer`) works out of the box with Python 3.9+ on **Windows 10/11**, **Kali Linux**, **Ubuntu**, **Debian**, and other standard Linux distributions.
+EndpointGalaxy (`endpointgalaxy` / `endpoint_galaxy.py`) works out of the box with Python 3.9+ on **Windows 10/11**, **Kali Linux**, **Ubuntu**, **Debian**, and other standard Linux distributions.
 
 ---
 
@@ -8,14 +8,14 @@ EndpointGalaxy (`pathplunderer`) works out of the box with Python 3.9+ on **Wind
 
 ### Windows (PowerShell / CMD)
 
-#### Option A: Install as CLI commands (`pathplunderer` & `endpointgalaxy`)
+#### Option A: Install as CLI command (`endpointgalaxy`)
 ```powershell
 git clone https://github.com/VictorAzariah/EndpointGalaxy.git
 cd EndpointGalaxy
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install .
-pathplunderer --help
+endpointgalaxy --help
 ```
 
 *(If using the Windows Python Launcher `py`, substitute `py` for `python`.)*
@@ -27,19 +27,19 @@ cd EndpointGalaxy
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
-python pathplunderer.py --help
+python endpoint_galaxy.py --help
 ```
 
 ### Linux (Kali / Ubuntu / Debian)
 
-#### Option A: Install as CLI commands (`pathplunderer` & `endpointgalaxy`)
+#### Option A: Install as CLI command (`endpointgalaxy`)
 ```bash
 git clone https://github.com/VictorAzariah/EndpointGalaxy.git
 cd EndpointGalaxy
 python3 -m venv .venv
 source .venv/bin/activate
 python3 -m pip install .
-pathplunderer --help
+endpointgalaxy --help
 ```
 
 #### Option B: Direct execution from repository
@@ -49,7 +49,7 @@ cd EndpointGalaxy
 python3 -m venv .venv
 source .venv/bin/activate
 python3 -m pip install -r requirements.txt
-python3 pathplunderer.py --help
+python3 endpoint_galaxy.py --help
 ```
 
 > **Note on PEP 668 (Debian/Kali/Ubuntu)**: Using a virtual environment (`python3 -m venv .venv`) is recommended so `pip` works cleanly without administrator privileges or `--break-system-packages`.
@@ -118,7 +118,7 @@ EndpointGalaxy includes a built-in 488-word subdomain list and default public DN
 
 Pass custom files explicitly via:
 ```bash
-pathplunderer example.com --wordlist path/to/subdomains.txt --resolvers path/to/resolvers.txt
+endpointgalaxy example.com --wordlist path/to/subdomains.txt --resolvers path/to/resolvers.txt
 ```
 
 ---
@@ -128,6 +128,6 @@ pathplunderer example.com --wordlist path/to/subdomains.txt --resolvers path/to/
 Run the built-in health diagnostics:
 
 ```bash
-pathplunderer --version
-pathplunderer --doctor
+endpointgalaxy --version
+endpointgalaxy --doctor
 ```

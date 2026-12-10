@@ -14,7 +14,7 @@ from endpointgalaxy.cli import build_parser, main
 
 
 def test_help_menu_has_all_12_groups_and_no_ansi(capsys):
-    parser = build_parser(prog="pathplunderer")
+    parser = build_parser(prog="endpointgalaxy")
     buf = io.StringIO()
     parser.print_help(file=buf)
     help_text = buf.getvalue()
@@ -52,7 +52,7 @@ def test_version_flag(capsys):
 
 
 def test_all_cli_options_parse_correctly():
-    parser = build_parser(prog="pathplunderer")
+    parser = build_parser(prog="endpointgalaxy")
     args = parser.parse_args([
         "example.com",
         "--mode", "subdomains",

@@ -80,8 +80,8 @@ def test_git_checkout_updater_real_local_repo(tmp_path, monkeypatch, capsys):
     pkg.mkdir()
     (pkg / "__init__.py").write_text("", encoding="utf-8")
     (pkg / "__version__.py").write_text('__version__ = "4.1.0"\n', encoding="utf-8")
-    (seed / "pathplunderer.py").write_text(
-        'import sys\nprint("EndpointGalaxy 4.1.0")\n', encoding="utf-8"
+    (seed / "endpoint_galaxy.py").write_text(
+        'import sys\nprint("EndpointGalaxy 4.1.1")\n', encoding="utf-8"
     )
     git("add", ".", cwd=seed)
     git("commit", "-m", "initial", cwd=seed)
@@ -98,7 +98,7 @@ def test_git_checkout_updater_real_local_repo(tmp_path, monkeypatch, capsys):
 
     # Push newer commit in seed
     (pkg / "__version__.py").write_text('__version__ = "4.2.0"\n', encoding="utf-8")
-    (seed / "pathplunderer.py").write_text(
+    (seed / "endpoint_galaxy.py").write_text(
         'import sys\nprint("EndpointGalaxy 4.2.0")\n', encoding="utf-8"
     )
     git("add", ".", cwd=seed)
@@ -163,7 +163,7 @@ def test_pip_install_updater_flow_and_verification(monkeypatch, capsys):
 
 
 def test_pip_install_updater_aborts_cleanly_when_windows_exe_locked(tmp_path, monkeypatch, capsys):
-    exe = tmp_path / "pathplunderer.exe"
+    exe = tmp_path / "endpointgalaxy.exe"
     ctx = updater.InstallContext(mode="pip", root_path=tmp_path / "site-packages" / "endpointgalaxy")
     monkeypatch.setattr(
         updater,
@@ -196,8 +196,8 @@ def test_pip_install_updater_aborts_cleanly_when_windows_exe_locked(tmp_path, mo
 def test_pip_install_updater_rolls_back_staged_launcher_on_failure(tmp_path, monkeypatch, capsys):
     scripts = tmp_path / "Scripts"
     scripts.mkdir()
-    exe = scripts / "pathplunderer.exe"
-    bak = scripts / "pathplunderer.exe.eg-old"
+    exe = scripts / "endpointgalaxy.exe"
+    bak = scripts / "endpointgalaxy.exe.eg-old"
     exe.write_bytes(b"FAKE_EXE")
 
     ctx = updater.InstallContext(mode="pip", root_path=tmp_path / "site-packages" / "endpointgalaxy")

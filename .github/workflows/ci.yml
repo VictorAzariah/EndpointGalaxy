@@ -40,10 +40,9 @@ jobs:
 
       - name: Test direct execution
         run: |
-          python pathplunderer.py --version
-          python pathplunderer.py --help
-          python pathplunderer.py --doctor --offline
           python endpoint_galaxy.py --version
+          python endpoint_galaxy.py --help
+          python endpoint_galaxy.py --doctor --offline
 
       - name: Build sdist and wheel
         run: python -m build
@@ -63,7 +62,6 @@ jobs:
           "$VENV_PY" -m pip install --upgrade pip
           "$VENV_PY" -m pip install .
           cd "${{ runner.temp }}"
-          "$VENV_BIN/pathplunderer" --version
-          "$VENV_BIN/pathplunderer" --help
-          "$VENV_BIN/pathplunderer" --doctor --offline
           "$VENV_BIN/endpointgalaxy" --version
+          "$VENV_BIN/endpointgalaxy" --help
+          "$VENV_BIN/endpointgalaxy" --doctor --offline

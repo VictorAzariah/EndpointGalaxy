@@ -14,7 +14,7 @@
 [![Python](https://img.shields.io/badge/Python-3.9%2B-blue?style=flat-square&logo=python)](https://python.org)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-purple?style=flat-square)](https://github.com/VictorAzariah/EndpointGalaxy)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-4.1.0-orange?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-4.1.1-orange?style=flat-square)](CHANGELOG.md)
 
 </div>
 
@@ -22,7 +22,7 @@
 
 ## 1. Introduction
 
-**EndpointGalaxy** (CLI: `pathplunderer`) is a cross-platform, multi-phase subdomain and endpoint discovery engine designed for authorized security assessments, penetration testing, and bug bounty reconnaissance.
+**EndpointGalaxy** (CLI: `endpointgalaxy` / `endpoint_galaxy.py`) is a cross-platform, multi-phase subdomain and endpoint discovery engine designed for authorized security assessments, penetration testing, and bug bounty reconnaissance.
 
 It combines **15+ passive intelligence sources**, organization-name discovery, multi-resolver DNS verification, wildcard DNS detection, active DNS techniques, historical archive mining, and live HTTP probing into one resilient pipeline.
 
@@ -78,10 +78,10 @@ cd EndpointGalaxy
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install .
-pathplunderer --help
+endpointgalaxy --help
 ```
 
-> If the Python Launcher `py` is installed on your machine, `py -m pip install .` also works. Both `pathplunderer` and `endpointgalaxy` commands are registered in your environment's `Scripts\` directory.
+> If the Python Launcher `py` is installed on your machine, `py -m pip install .` also works. The `endpointgalaxy` command is registered in your environment's `Scripts\` directory.
 
 ### Method A: Direct execution without global install
 
@@ -91,7 +91,7 @@ cd EndpointGalaxy
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
-python pathplunderer.py --help
+python endpoint_galaxy.py --help
 ```
 
 ---
@@ -106,7 +106,7 @@ cd EndpointGalaxy
 python3 -m venv .venv
 source .venv/bin/activate
 python3 -m pip install .
-pathplunderer --help
+endpointgalaxy --help
 ```
 
 > Using a virtual environment avoids PEP 668 system Python restrictions without needing `--break-system-packages` or `sudo`.
@@ -126,28 +126,20 @@ See [INSTALL.md](INSTALL.md) for full Windows and Linux manual setup instruction
 Direct execution works directly from the repository without installing the package globally:
 
 ```bash
-# Primary entry point
-python pathplunderer.py --help
-python pathplunderer.py example.com
-python pathplunderer.py example.com --mode both
-
-# Backward-compatible legacy entry point
 python endpoint_galaxy.py --help
-python endpoint_galaxy.py example.com --mode subdomains
+python endpoint_galaxy.py example.com
+python endpoint_galaxy.py example.com --mode both
 ```
 
 ---
 
 ## 7. `setup.py` / `pip` Installation
 
-Once installed with `pip install .` (or legacy `python setup.py install`), run from **any directory** using either command alias:
+Once installed with `pip install .` (or legacy `python setup.py install`), run `endpointgalaxy` from **any directory**:
 
 ```bash
-pathplunderer --help
-pathplunderer example.com --mode both
-
-# Compatibility alias
 endpointgalaxy --help
+endpointgalaxy example.com --mode both
 ```
 
 ---
@@ -156,25 +148,25 @@ endpointgalaxy --help
 
 ```bash
 # Basic full scan (subdomains + endpoints)
-pathplunderer example.com
+endpointgalaxy example.com
 
 # Full scan with company discovery and JSON report
-pathplunderer example.com --company "Acme Corp" --mode both --json
+endpointgalaxy example.com --company "Acme Corp" --mode both --json
 
 # Subdomains only, fast passive pass (no brute-force or permutations)
-pathplunderer example.com --mode subdomains --no-bruteforce --no-permutations
+endpointgalaxy example.com --mode subdomains --no-bruteforce --no-permutations
 
 # Custom wordlist, custom resolvers, and external DNSX verification
-pathplunderer example.com --wordlist subdomains.txt --resolvers resolvers.txt --dnsx-verify
+endpointgalaxy example.com --wordlist subdomains.txt --resolvers resolvers.txt --dnsx-verify
 
 # Probe all collected endpoints and save to custom directory
-pathplunderer example.com --mode both --alive -o ./results/example
+endpointgalaxy example.com --mode both --alive -o ./results/example
 
 # Resume an interrupted scan safely from checkpoint
-pathplunderer example.com --resume -o ./results/example
+endpointgalaxy example.com --resume -o ./results/example
 
 # With API keys
-pathplunderer example.com --company "Acme Corp" \
+endpointgalaxy example.com --company "Acme Corp" \
     --shodan-key YOUR_KEY \
     --securitytrails-key YOUR_KEY \
     --virustotal-key YOUR_KEY \
@@ -327,9 +319,9 @@ External tools are strictly optional. EndpointGalaxy detects available tools aut
 Run `--doctor` to audit your Python environment, packages, external tools, configured API-key status (values are never shown), wordlists, writable output directory, DNS, and API connectivity:
 
 ```bash
-pathplunderer --doctor
-pathplunderer --doctor --offline
-pathplunderer --doctor --json
+endpointgalaxy --doctor
+endpointgalaxy --doctor --offline
+endpointgalaxy --doctor --json
 ```
 
 ---
@@ -340,14 +332,14 @@ EndpointGalaxy safely updates from `https://github.com/VictorAzariah/EndpointGal
 
 ```bash
 # Check if a newer stable release is available
-pathplunderer --check-update
+endpointgalaxy --check-update
 
 # Update safely (supports Git checkouts and pip installations)
-pathplunderer --update
+endpointgalaxy --update
 ```
 
 - **Git checkout**: verifies remote URL and clean working tree, fast-forwards safely (`--ff-only`), never discards uncommitted changes, syncs requirements, and verifies the updated version.
-- **pip installation**: queries the latest stable GitHub release and upgrades via the active Python interpreter (`sys.executable -m pip`), verifying the resulting version. On Windows, if the running `pathplunderer.exe` wrapper is locked by the OS while an update is available, `--update` safely aborts before touching files and prints the exact `python -m endpointgalaxy --update` command.
+- **pip installation**: queries the latest stable GitHub release and upgrades via the active Python interpreter (`sys.executable -m pip`), verifying the resulting version. On Windows, if the running `endpointgalaxy.exe` wrapper is locked by the OS while an update is available, `--update` safely aborts before touching files and prints the exact `python -m endpointgalaxy --update` command.
 - **Source archive (without `.git`)**: detects missing Git metadata and prints safe clone/pip recovery commands without overwriting files.
 
 ---
@@ -355,9 +347,9 @@ pathplunderer --update
 ## 14. Troubleshooting
 
 - **`ModuleNotFoundError` when running directly**: activate your virtual environment and run `python -m pip install -r requirements.txt` (or `python -m pip install .`).
-- **Missing external binaries**: run `pathplunderer --doctor` to see which optional tools are missing from `PATH`.
+- **Missing external binaries**: run `endpointgalaxy --doctor` to see which optional tools are missing from `PATH`.
 - **DNS rate-limits or timeouts**: pass a custom resolvers file via `--resolvers resolvers.txt` and tune `--dns-timeout`.
-- **Windows PATH does not recognize `pathplunderer`**: ensure your Python/venv `Scripts\` directory is active (`.\.venv\Scripts\Activate.ps1`) or invoke `python -m endpointgalaxy --help`.
+- **Windows PATH does not recognize `endpointgalaxy`**: ensure your Python/venv `Scripts\` directory is active (`.\.venv\Scripts\Activate.ps1`) or invoke `python -m endpointgalaxy --help`.
 
 ---
 

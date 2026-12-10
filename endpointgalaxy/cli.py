@@ -30,12 +30,12 @@ FULL_BANNER = r"""
 ██╔══╝░░██║╚████║██║░░██║██╔═══╝░██║░░██║██║██║╚████║░░░██║░░░██║░░╚██╗██╔══██║██║░░░░░██╔══██║░██╔██╗░░░╚██╔╝░░
 ███████╗██║░╚███║██████╔╝██║░░░░░╚█████╔╝██║██║░╚███║░░░██║░░░╚██████╔╝██║░░██║███████╗██║░░██║██╔╝╚██╗░░░██║░░░
 ╚══════╝╚═╝░░╚══╝╚═════╝░╚═╝░░░░░░╚════╝░╚═╝╚═╝░░╚══╝░░░╚═╝░░░░╚═════╝░╚═╝░░╚═╝╚══════╝╚═╝░░╚═╝╚═╝░░╚═╝░░░╚═╝░░░
-                        EndpointGalaxy v{version}  |  PathPlunderer Discovery Engine
+                        EndpointGalaxy v{version}  |  Maximum Subdomain & Endpoint Discovery
 """
 
 COMPACT_BANNER = (
     "======================================================================\n"
-    "  EndpointGalaxy v{version} (pathplunderer) - Subdomain & Endpoint Recon\n"
+    "  EndpointGalaxy v{version} - Subdomain & Endpoint Recon\n"
     "======================================================================"
 )
 
@@ -81,11 +81,11 @@ class AlignedHelpFormatter(argparse.RawDescriptionHelpFormatter):
 def _resolve_prog_name(prog: Optional[str] = None) -> str:
     if prog:
         return prog
-    raw = os.path.basename(sys.argv[0] or "pathplunderer")
+    raw = os.path.basename(sys.argv[0] or "endpointgalaxy")
     if raw.endswith(".exe"):
         raw = raw[:-4]
     if raw in ("__main__.py", "-m", ""):
-        return "pathplunderer"
+        return "endpointgalaxy"
     return raw
 
 

@@ -1,13 +1,17 @@
 # Changelog
 
-All notable changes to EndpointGalaxy (`pathplunderer`) are documented in this file.
+All notable changes to EndpointGalaxy (`endpointgalaxy`) are documented in this file.
 
 The format follows [Semantic Versioning](https://semver.org/).
+
+## [4.1.1] - 2026-12-10
+
+### Changed
+- Standardized all direct execution, CLI command entry points, updater paths, CI workflows, and documentation around `endpoint_galaxy.py` and `endpointgalaxy`, removing the temporary alternate entry-point alias.
 
 ## [4.1.0] - 2026-12-10
 
 ### Added
-- **Dual entry points**: direct execution via `python pathplunderer.py` alongside backward-compatible `python endpoint_galaxy.py`, plus pip-installed console aliases `pathplunderer` and `endpointgalaxy`.
 - **Cross-platform Python packaging**: added `setup.py`, `pyproject.toml`, `MANIFEST.in`, and modular `endpointgalaxy` package (Windows 10/11, Kali Linux, Ubuntu, Debian).
 - **Multi-stage domain validation & normalization**: syntax validation, trailing-dot normalization, IDNA punycode support, IP/URL/path/email/malformed-wildcard rejection, PSL structural verification via `tldextract`, and strict label-boundary scope enforcement.
 - **Multi-resolver DNS verification & wildcard detection**: `MultiResolver` with fallback across resolvers on `SERVFAIL`/timeout, `WildcardDetector` using multiple random probes across `A`/`AAAA`/`CNAME` records and sub-zones.
@@ -24,7 +28,7 @@ The format follows [Semantic Versioning](https://semver.org/).
 - Fixed `fetch_otx_full` and `fetch_urlscan` filling item limits with self/external URLs before scope filtering.
 - Fixed `verify_with_dnsx` returning all unverified subdomains when 0 hosts resolved.
 - Fixed `extract_host` misparsing `user:pass@host:port` credentials and non-standard ports.
-- Fixed Windows subprocess decoding errors (`UTF-8` with `errors="replace"`), temp file locking, and non-TTY Unicode banner / ANSI escape leaks.
+- Fixed Windows subprocess decoding errors (`UTF-8` with `errors="replace"`), piped non-UTF-8 `--help` output, temp file locking, and non-TTY Unicode banner / ANSI escape leaks.
 - Fixed `httpx` HTTP `HEAD` 405/501 failures by falling back to `GET` and sharing clients cleanly.
 - Fixed CLI startup crashes when third-party dependencies are missing during `--help`, `--version`, `--doctor`, or `--update`.
 - Updated CommonCrawl index lookup to query `collinfo.json` dynamically with current fallback indices.

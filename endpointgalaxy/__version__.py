@@ -1,9 +1,9 @@
 """Single authoritative version and repository metadata for EndpointGalaxy."""
 
-__version__ = "4.1.0"
+__version__ = "4.1.1"
 APP_NAME = "EndpointGalaxy"
-CLI_NAME = "pathplunderer"
-LEGACY_CLI_NAME = "endpointgalaxy"
+CLI_NAME = "endpointgalaxy"
+SCRIPT_NAME = "endpoint_galaxy.py"
 REPO_OWNER = "VictorAzariah"
 REPO_NAME = "EndpointGalaxy"
 REPO_SLUG = f"{REPO_OWNER}/{REPO_NAME}"

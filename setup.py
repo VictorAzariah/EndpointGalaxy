@@ -1,4 +1,4 @@
-"""Setuptools script for EndpointGalaxy / PathPlunderer."""
+"""Setuptools script for EndpointGalaxy."""
 
 from pathlib import Path
 from setuptools import find_packages, setup
@@ -39,7 +39,6 @@ setup(
     },
     entry_points={
         "console_scripts": [
-            "pathplunderer=endpointgalaxy.cli:main",
             "endpointgalaxy=endpointgalaxy.cli:main",
         ],
     },
@@ -62,6 +61,6 @@ setup(
         "reconnaissance",
         "bug-bounty",
         "security",
-        "pathplunderer",
+        "endpointgalaxy",
     ],
 )

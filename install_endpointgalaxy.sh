@@ -71,7 +71,7 @@ print_summary() {
 check_root
 
 echo -e "${MAGENTA}"
-echo "  EndpointGalaxy (pathplunderer) — Linux External Tools Installer"
+echo "  EndpointGalaxy — Linux External Tools Installer"
 echo "  Optional Go & OSINT binaries for Debian / Ubuntu / Kali Linux"
 echo -e "${RESET}"
 
@@ -210,5 +210,5 @@ echo ""
 echo -e "${BOLD}${CYAN}Next steps (install Python package inside a virtual environment):${RESET}"
 echo "  python3 -m venv .venv && source .venv/bin/activate"
 echo "  python3 -m pip install ."
-echo "  pathplunderer --doctor"
-echo "  pathplunderer --help"
+echo "  endpointgalaxy --doctor"
+echo "  endpointgalaxy --help"

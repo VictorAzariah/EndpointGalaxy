@@ -192,7 +192,8 @@ def check_for_updates(timeout: float = 12.0) -> int:
     if is_newer_version(latest_ver, __version__):
         safe_print(COLORS.Fore.GREEN + f"[+] Update available: {__version__} -> {latest_ver}")
         safe_print(f"    Release URL: {release['html_url']}")
-        safe_print("    Run 'pathplunderer --update' to upgrade.")
+        hint = "python endpoint_galaxy.py --update" if ctx.mode == "git" else "endpointgalaxy --update"
+        safe_print(f"    Run '{hint}' to upgrade.")
     else:
         safe_print(COLORS.Fore.GREEN + f"[+] EndpointGalaxy is already up to date ({__version__}).")
     return 0
@@ -290,7 +291,7 @@ def _update_git_checkout(ctx: InstallContext, timeout: int = 90) -> int:
                 safe_print(f"    Run manually in your virtual environment: {sys.executable} -m pip install -r requirements.txt")
 
     # Verify updated version via fresh subprocess
-    entry = repo_root / "pathplunderer.py"
+    entry = repo_root / "endpoint_galaxy.py"
     verify_cmd = [sys.executable, str(entry), "--version"] if entry.is_file() else [sys.executable, "-m", "endpointgalaxy", "--version"]
     v_rc, v_out, v_err = _run_cmd(verify_cmd, cwd=repo_root, timeout=20)
     if v_rc != 0:
@@ -306,13 +307,12 @@ def cleanup_stale_launcher_backups() -> None:
     if os.name != "nt":
         return
     scripts_dir = Path(sys.executable).resolve().parent
-    for name in ("pathplunderer.exe.eg-old", "endpointgalaxy.exe.eg-old"):
-        bak = scripts_dir / name
-        if bak.is_file():
-            try:
-                bak.unlink()
-            except OSError:
-                pass
+    bak = scripts_dir / "endpointgalaxy.exe.eg-old"
+    if bak.is_file():
+        try:
+            bak.unlink()
+        except OSError:
+            pass
 
 
 def _stage_windows_launchers_for_upgrade() -> List[Tuple[Path, Path]]:
@@ -324,26 +324,25 @@ def _stage_windows_launchers_for_upgrade() -> List[Tuple[Path, Path]]:
         return []
     argv0 = Path(sys.argv[0])
     argv0_stem = argv0.stem.lower()
-    if argv0_stem not in ("pathplunderer", "endpointgalaxy"):
+    if argv0_stem != "endpointgalaxy":
         return []
 
     scripts_dir = Path(sys.executable).resolve().parent
     staged: List[Tuple[Path, Path]] = []
-    for exe_name in ("pathplunderer.exe", "endpointgalaxy.exe"):
-        if exe_name.startswith(argv0_stem):
-            exe_path = scripts_dir / exe_name
-            if exe_path.is_file():
-                bak_path = scripts_dir / f"{exe_name}.eg-old"
-                if bak_path.exists():
-                    try:
-                        bak_path.unlink()
-                    except OSError:
-                        bak_path = scripts_dir / f"{exe_name}.{os.getpid()}.eg-old"
-                try:
-                    os.replace(exe_path, bak_path)
-                    staged.append((exe_path, bak_path))
-                except OSError:
-                    pass
+    exe_name = "endpointgalaxy.exe"
+    exe_path = scripts_dir / exe_name
+    if exe_path.is_file():
+        bak_path = scripts_dir / f"{exe_name}.eg-old"
+        if bak_path.exists():
+            try:
+                bak_path.unlink()
+            except OSError:
+                bak_path = scripts_dir / f"{exe_name}.{os.getpid()}.eg-old"
+        try:
+            os.replace(exe_path, bak_path)
+            staged.append((exe_path, bak_path))
+        except OSError:
+            pass
     return staged
 
 
@@ -391,15 +390,14 @@ def _find_locked_windows_launchers() -> List[Path]:
     if os.name != "nt":
         return []
     argv0_stem = Path(sys.argv[0]).stem.lower()
-    if argv0_stem not in ("pathplunderer", "endpointgalaxy"):
+    if argv0_stem != "endpointgalaxy":
         return []
 
     scripts_dir = Path(sys.executable).resolve().parent
     locked: List[Path] = []
-    for exe_name in ("pathplunderer.exe", "endpointgalaxy.exe"):
-        exe_path = scripts_dir / exe_name
-        if not exe_path.is_file():
-            continue
+    exe_name = "endpointgalaxy.exe"
+    exe_path = scripts_dir / exe_name
+    if exe_path.is_file():
         probe_path = scripts_dir / f"{exe_name}.eg-probe-{os.getpid()}"
         try:
             os.replace(exe_path, probe_path)
