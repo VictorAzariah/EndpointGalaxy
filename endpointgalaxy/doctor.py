@@ -184,7 +184,7 @@ def run_doctor(
     c_err = COLORS.Fore.RED
     c_rst = COLORS.Style.RESET_ALL
 
-    safe_print(f"{c_hdr}EndpointGalaxy v{__version__} — Environment Diagnostics (--doctor){c_rst}\n")
+    safe_print(f"{c_hdr}EndpointGalaxy v{__version__} - Environment Diagnostics (--doctor){c_rst}\n")
     safe_print(f"Platform : {report['platform']}")
     safe_print(f"Python   : {py_ver} ({sys.executable}) [{'OK' if py_ok else 'REQUIRES 3.9+'}]")
 

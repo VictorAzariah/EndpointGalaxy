@@ -110,7 +110,7 @@ Environment variables:
     parser = argparse.ArgumentParser(
         prog=prog_name,
         usage=f"{prog_name} [domain] [options]",
-        description=f"{APP_NAME} v{__version__} — Cross-platform subdomain and endpoint discovery.",
+        description=f"{APP_NAME} v{__version__} - Cross-platform subdomain and endpoint discovery.",
         formatter_class=AlignedHelpFormatter,
         add_help=False,
         epilog=epilog,
@@ -270,7 +270,19 @@ def _check_runtime_scan_dependencies() -> List[str]:
     return missing
 
 
+def _configure_stdio_utf8() -> None:
+    """Ensure stdout/stderr emit UTF-8 on Windows non-UTF-8 pipes without crashing."""
+    for stream in (sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    _configure_stdio_utf8()
     try:
         from .updater import cleanup_stale_launcher_backups
         cleanup_stale_launcher_backups()

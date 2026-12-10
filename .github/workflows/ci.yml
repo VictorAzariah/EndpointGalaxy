@@ -14,7 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        include:
+          - os: ubuntu-24.04
+            python-version: "3.9"
+          - os: windows-latest
+            python-version: "3.9"
 
     steps:
       - name: Checkout repository
@@ -46,13 +51,14 @@ jobs:
       - name: Test pip installation in isolated venv
         shell: bash
         run: |
-          python -m venv .ci-venv
+          VENV_DIR="$PWD/.ci-venv"
+          python -m venv "$VENV_DIR"
           if [ "${{ runner.os }}" = "Windows" ]; then
-            VENV_PY=".ci-venv/Scripts/python.exe"
-            VENV_BIN=".ci-venv/Scripts"
+            VENV_PY="$VENV_DIR/Scripts/python.exe"
+            VENV_BIN="$VENV_DIR/Scripts"
           else
-            VENV_PY=".ci-venv/bin/python"
-            VENV_BIN=".ci-venv/bin"
+            VENV_PY="$VENV_DIR/bin/python"
+            VENV_BIN="$VENV_DIR/bin"
           fi
           "$VENV_PY" -m pip install --upgrade pip
           "$VENV_PY" -m pip install .
