@@ -29,11 +29,11 @@ IMAGE_VIDEO_EXTS = {
 }
 
 COMMONCRAWL_FALLBACK_INDICES: List[str] = [
-    "CC-MAIN-2025-08-index",
-    "CC-MAIN-2024-51-index",
-    "CC-MAIN-2024-33-index",
-    "CC-MAIN-2023-14-index",
-    "CC-MAIN-2022-05-index",
+    "CC-MAIN-2026-47-index",
+    "CC-MAIN-2026-43-index",
+    "CC-MAIN-2026-39-index",
+    "CC-MAIN-2026-33-index",
+    "CC-MAIN-2025-51-index",
 ]
 
 # Maps internal key -> (CLI flag, environment variable, human label)
@@ -169,3 +169,15 @@ def get_wordlist_search_paths() -> List[Path]:
             Path("/usr/local/share/endpointgalaxy"),
         ])
     return paths
+
+
+def get_managed_tools_dir() -> Path:
+    """Return cross-platform application-managed directory for optional external binaries."""
+    env_dir = (os.getenv("ENDPOINTGALAXY_TOOLS_DIR", "") or "").strip()
+    if env_dir:
+        return Path(env_dir).expanduser().resolve()
+    if os.name == "nt":
+        local_app = os.getenv("LOCALAPPDATA", "")
+        if local_app:
+            return Path(local_app) / "endpointgalaxy" / "tools"
+    return Path.home() / ".endpointgalaxy" / "tools"

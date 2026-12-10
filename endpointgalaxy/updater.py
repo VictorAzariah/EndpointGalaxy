@@ -307,12 +307,13 @@ def cleanup_stale_launcher_backups() -> None:
     if os.name != "nt":
         return
     scripts_dir = Path(sys.executable).resolve().parent
-    bak = scripts_dir / "endpointgalaxy.exe.eg-old"
-    if bak.is_file():
-        try:
-            bak.unlink()
-        except OSError:
-            pass
+    for name in ("endpointgalaxy.exe.eg-old", "endpoint-galaxy.exe.eg-old"):
+        bak = scripts_dir / name
+        if bak.is_file():
+            try:
+                bak.unlink()
+            except OSError:
+                pass
 
 
 def _stage_windows_launchers_for_upgrade() -> List[Tuple[Path, Path]]:
@@ -324,25 +325,25 @@ def _stage_windows_launchers_for_upgrade() -> List[Tuple[Path, Path]]:
         return []
     argv0 = Path(sys.argv[0])
     argv0_stem = argv0.stem.lower()
-    if argv0_stem != "endpointgalaxy":
+    if argv0_stem not in ("endpointgalaxy", "endpoint-galaxy"):
         return []
 
     scripts_dir = Path(sys.executable).resolve().parent
     staged: List[Tuple[Path, Path]] = []
-    exe_name = "endpointgalaxy.exe"
-    exe_path = scripts_dir / exe_name
-    if exe_path.is_file():
-        bak_path = scripts_dir / f"{exe_name}.eg-old"
-        if bak_path.exists():
+    for exe_name in ("endpointgalaxy.exe", "endpoint-galaxy.exe"):
+        exe_path = scripts_dir / exe_name
+        if exe_path.is_file():
+            bak_path = scripts_dir / f"{exe_name}.eg-old"
+            if bak_path.exists():
+                try:
+                    bak_path.unlink()
+                except OSError:
+                    bak_path = scripts_dir / f"{exe_name}.{os.getpid()}.eg-old"
             try:
-                bak_path.unlink()
+                os.replace(exe_path, bak_path)
+                staged.append((exe_path, bak_path))
             except OSError:
-                bak_path = scripts_dir / f"{exe_name}.{os.getpid()}.eg-old"
-        try:
-            os.replace(exe_path, bak_path)
-            staged.append((exe_path, bak_path))
-        except OSError:
-            pass
+                pass
     return staged
 
 
@@ -390,20 +391,20 @@ def _find_locked_windows_launchers() -> List[Path]:
     if os.name != "nt":
         return []
     argv0_stem = Path(sys.argv[0]).stem.lower()
-    if argv0_stem != "endpointgalaxy":
+    if argv0_stem not in ("endpointgalaxy", "endpoint-galaxy"):
         return []
 
     scripts_dir = Path(sys.executable).resolve().parent
     locked: List[Path] = []
-    exe_name = "endpointgalaxy.exe"
-    exe_path = scripts_dir / exe_name
-    if exe_path.is_file():
-        probe_path = scripts_dir / f"{exe_name}.eg-probe-{os.getpid()}"
-        try:
-            os.replace(exe_path, probe_path)
-            os.replace(probe_path, exe_path)
-        except OSError:
-            locked.append(exe_path)
+    for exe_name in ("endpointgalaxy.exe", "endpoint-galaxy.exe"):
+        exe_path = scripts_dir / exe_name
+        if exe_path.is_file():
+            probe_path = scripts_dir / f"{exe_name}.eg-probe-{os.getpid()}"
+            try:
+                os.replace(exe_path, probe_path)
+                os.replace(probe_path, exe_path)
+            except OSError:
+                locked.append(exe_path)
     return locked
 
 

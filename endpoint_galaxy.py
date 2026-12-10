@@ -19,11 +19,14 @@ from endpointgalaxy.cli_tools import (  # noqa: E402
     fetch_assetfinder,
     fetch_findomain,
     fetch_gau,
+    fetch_gau_detailed,
     fetch_gospider,
     fetch_hakrawler,
+    fetch_hakrawler_detailed,
     fetch_katana,
     fetch_subfinder,
     fetch_waybackurls,
+    fetch_waybackurls_detailed,
     get_asns_from_ips,
     resolve_host_to_ips,
 )
@@ -50,20 +53,26 @@ from endpointgalaxy.dns_engine import (  # noqa: E402
     verify_with_dnsx,
 )
 from endpointgalaxy.endpoints import (  # noqa: E402
+    EndpointAggregator,
     collect_for_subdomain,
     fetch_commoncrawl,
+    fetch_commoncrawl_detailed,
     fetch_otx_full,
     fetch_robots_and_sitemaps,
     fetch_sitemap,
     fetch_urlscan,
     fetch_wayback_cdx,
+    fetch_wayback_cdx_detailed,
     gather_alive,
     gather_domains,
     has_media_extension,
-    looks_sensitive,
     scan_json_for_urls,
 )
 from endpointgalaxy.engine import run_subdomain_discovery  # noqa: E402
+from endpointgalaxy.preflight import run_preflight  # noqa: E402
+from endpointgalaxy.sensitive import analyze_sensitive_url, looks_sensitive  # noqa: E402
+from endpointgalaxy.takeover import check_subdomain_takeover, scan_takeover_candidates  # noqa: E402
+from endpointgalaxy.tool_health import run_tool_health_check, update_external_tools  # noqa: E402
 from endpointgalaxy.passive_sources import (  # noqa: E402
     fetch_alienvault_subdomains,
     fetch_binaryedge,

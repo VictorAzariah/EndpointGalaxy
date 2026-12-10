@@ -156,3 +156,158 @@ class RejectedCandidate:
             normalized_candidate=data.get("normalized_candidate", ""),
         )
 
+
+@dataclass
+class SourceFetchResult:
+    """Normalized execution result from an endpoint or archive discovery source."""
+
+    source: str
+    ok: bool
+    items: List[str] = field(default_factory=list)
+    error: str = ""
+    status_code: Optional[int] = None
+    timed_out: bool = False
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class EndpointRecord:
+    """Rich metadata record for an aggregated endpoint URL."""
+
+    url: str
+    host: str
+    path: str = "/"
+    query_params: List[str] = field(default_factory=list)
+    sources: Set[str] = field(default_factory=set)
+    scope_class: str = "in_scope"  # "in_scope", "company_candidate", "out_of_scope"
+    is_js: bool = False
+    first_seen: str = ""
+    http_status: Optional[int] = None
+    probe_status: str = "not_tested"  # "tested", "not_tested", "timeout", "tls_error", "connection_error"
+    probe_error: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "url": self.url,
+            "host": self.host,
+            "path": self.path,
+            "query_params": list(self.query_params),
+            "sources": sorted(self.sources),
+            "scope_class": self.scope_class,
+            "is_js": self.is_js,
+            "first_seen": self.first_seen,
+            "http_status": self.http_status,
+            "probe_status": self.probe_status,
+            "probe_error": self.probe_error,
+        }
+
+
+@dataclass
+class SensitiveFinding:
+    """Context-aware sensitive URL classification with transparent scoring."""
+
+    url: str
+    category: str
+    score: int
+    confidence: str  # "informational", "low", "medium", "high"
+    reason: str
+    matched_indicators: List[str] = field(default_factory=list)
+    sources: List[str] = field(default_factory=list)
+    http_status: Optional[int] = None
+    note: str = "Contextual indicator for review; not automatic confirmation of a vulnerability."
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "url": self.url,
+            "category": self.category,
+            "score": self.score,
+            "confidence": self.confidence,
+            "reason": self.reason,
+            "matched_indicators": list(self.matched_indicators),
+            "sources": list(self.sources),
+            "http_status": self.http_status,
+            "note": self.note,
+        }
+
+
+@dataclass
+class TakeoverFinding:
+    """Non-destructive subdomain takeover candidate classification."""
+
+    subdomain: str
+    parent_domain: str
+    dns_records: Dict[str, Any]
+    cname_target: str = ""
+    provider: str = ""
+    http_status: Optional[int] = None
+    http_evidence: str = ""
+    detection_source: str = "dns+http"
+    confidence: str = "potential"  # "potential", "low", "medium", "high", "manually_verified"
+    reason: str = ""
+    remediation: str = "Remove stale DNS records or reclaim/verify ownership of the referenced external resource."
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "subdomain": self.subdomain,
+            "parent_domain": self.parent_domain,
+            "dns_records": dict(self.dns_records),
+            "cname_target": self.cname_target,
+            "provider": self.provider,
+            "http_status": self.http_status,
+            "http_evidence": self.http_evidence,
+            "detection_source": self.detection_source,
+            "confidence": self.confidence,
+            "reason": self.reason,
+            "remediation": self.remediation,
+        }
+
+
+@dataclass
+class ToolHealthResult:
+    """Health & compatibility status for an external binary or integrated archive API."""
+
+    name: str
+    installed: str  # "Yes", "No", "API available", "API unavailable"
+    version: str = "N/A"
+    latest_version: str = "N/A"
+    status: str = "Missing"
+    executable_path: str = ""
+    cli_compatible: Optional[bool] = None
+    detail: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "name": self.name,
+            "installed": self.installed,
+            "version": self.version,
+            "latest_version": self.latest_version,
+            "status": self.status,
+            "executable_path": self.executable_path,
+            "cli_compatible": self.cli_compatible,
+            "detail": self.detail,
+        }
+
+
+@dataclass
+class ApiPreflightResult:
+    """Safe authentication & availability status for a configured API integration."""
+
+    key_name: str
+    service: str
+    env_var: str
+    masked_key: str
+    status: str
+    detail: str = ""
+    enabled_for_scan: bool = True
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "key_name": self.key_name,
+            "service": self.service,
+            "env_var": self.env_var,
+            "masked_key": self.masked_key,
+            "status": self.status,
+            "detail": self.detail,
+            "enabled_for_scan": self.enabled_for_scan,
+        }
+

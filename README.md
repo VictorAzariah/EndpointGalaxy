@@ -14,7 +14,7 @@
 [![Python](https://img.shields.io/badge/Python-3.9%2B-blue?style=flat-square&logo=python)](https://python.org)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-purple?style=flat-square)](https://github.com/VictorAzariah/EndpointGalaxy)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-4.1.1-orange?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-4.2.0-orange?style=flat-square)](CHANGELOG.md)
 
 </div>
 
@@ -22,7 +22,7 @@
 
 ## 1. Introduction
 
-**EndpointGalaxy** (CLI: `endpointgalaxy` / `endpoint_galaxy.py`) is a cross-platform, multi-phase subdomain and endpoint discovery engine designed for authorized security assessments, penetration testing, and bug bounty reconnaissance.
+**EndpointGalaxy** (CLI: `endpointgalaxy` / `endpoint-galaxy` / `endpoint_galaxy.py`) is a cross-platform, multi-phase subdomain and endpoint discovery engine designed for authorized security assessments, penetration testing, and bug bounty reconnaissance.
 
 It combines **15+ passive intelligence sources**, organization-name discovery, multi-resolver DNS verification, wildcard DNS detection, active DNS techniques, historical archive mining, and live HTTP probing into one resilient pipeline.
 
@@ -49,13 +49,15 @@ It combines **15+ passive intelligence sources**, organization-name discovery, m
 - **Transparent categories**: cleanly separates valid DNS-resolved domains, unresolved valid domains, potential wildcards, and rejected candidates.
 - **Machine-readable output**: optional `--json` (`report.json`) and `subdomains_detailed.tsv` with source attribution, DNS status, wildcard flags, `first_seen` timestamps, HTTP status, and confidence classification.
 
-### Endpoint Collection & Probing
-- **Wayback Machine** (`CDX` API + `waybackurls`)
-- **CommonCrawl** (dynamic latest indices via `collinfo.json` with fallback)
+### Endpoint Collection, Takeover Checks & Probing
+- **Wayback Machine** (`CDX` API with `resumeKey` pagination + `waybackurls`) in **both** individual domain mode and `--company` mode
+- **CommonCrawl** (dynamic latest `cdx-api` indices via `collinfo.json`, pagination, and custom `--cc-index`)
 - **AlienVault OTX** & **URLScan.io** (scope-prioritized)
-- **Crawlers**: `gau` / `getallurls`, `gospider`, `hakrawler`, `katana`
-- **Discovery files**: strictly in-scope `robots.txt` and recursive `sitemap.xml` / `<sitemapindex>` parsing
-- **Probing & classification**: concurrent HTTP host probing (`HEAD` with `GET` fallback), sensitive-file heuristics, `--alive` probing, and `--resume` phase checkpoints
+- **Crawlers**: `gau` / `getallurls`, `gospider`, `hakrawler` (with tagged/relative JS extraction), `katana`
+- **403 & error-host resilience**: passive/archive discovery continues cleanly even when live targets return `401`, `403`, `404`, `429`, `5xx`, timeouts, or TLS errors
+- **Non-destructive subdomain takeover checks**: correlates dangling `CNAME` records and provider fingerprints (`potential` to `manually_verified`), suppressing generic 404/NXDOMAIN false positives
+- **Context-aware sensitive URL classification**: structural scoring over path segments, extensions, filenames, and query parameter metadata instead of noisy substring matching
+- **API credential preflight & tool health**: `--preflight` safely validates configured keys before scanning; `--check-tools` audits 18 external binaries plus Common Crawl and Wayback APIs
 
 ---
 
@@ -217,6 +219,7 @@ endpointgalaxy example.com --company "Acme Corp" \
 | `--wordlist PATH` | Custom wordlist merged with built-in 488-word list |
 | `--no-permutations` | Skip subdomain permutation scanning |
 | `--no-asn` | Skip ASN enrichment and Amass ASN enumeration |
+| `--no-takeover` | Skip non-destructive subdomain takeover checks |
 | `--dnsx-verify` | Run external DNSX verification pass |
 | `--no-dns-verify` | Skip built-in multi-resolver DNS verification |
 | `--resolvers PATH` | Custom DNS resolvers file (one IP per line) |
@@ -226,6 +229,7 @@ endpointgalaxy example.com --company "Acme Corp" \
 |---|---|
 | `--otx-limit N` | Max URLs per target from AlienVault OTX (default: `200`) |
 | `--urlscan-limit N` | Max URLs per target from URLScan.io (default: `200`) |
+| `--cc-index ID` | Specific CommonCrawl index ID or CDX API URL |
 | `--no-robots` | Skip `robots.txt` and `sitemap.xml` parsing |
 | `--no-wayback` | Skip Wayback Machine CDX API collection |
 | `--no-commoncrawl` | Skip CommonCrawl index collection |
@@ -275,6 +279,10 @@ endpointgalaxy example.com --company "Acme Corp" \
 | `--version` | Show installed version and exit |
 | `--check-update` | Check GitHub for newer stable releases |
 | `--update` | Safely update EndpointGalaxy from GitHub |
+| `--check-tools` | Verify external recon tools, versions, and archive APIs |
+| `--update-tools` | Safely update optional tools into managed directory |
+| `--preflight` | Validate configured API credentials safely and exit |
+| `--skip-preflight` | Skip API credential validation before scanning |
 | `--doctor` | Check dependencies, tools, API keys, and connectivity |
 
 ### 12. Debugging
@@ -283,7 +291,7 @@ endpointgalaxy example.com --company "Acme Corp" \
 | `-v, --verbose` | Enable verbose output |
 | `--debug` | Enable debug diagnostics (redacts API secrets) |
 | `--log-file PATH` | Write diagnostic logs to a file |
-| `--offline` | Skip live network checks during `--doctor` |
+| `--offline` | Skip live network checks during `--doctor`/`--check-tools`/`--preflight` |
 
 ---
 
@@ -314,11 +322,13 @@ External tools are strictly optional. EndpointGalaxy detects available tools aut
 
 ---
 
-## 12. Dependency Health Check
+## 12. Dependency Health, Tool Audit & API Preflight
 
-Run `--doctor` to audit your Python environment, packages, external tools, configured API-key status (values are never shown), wordlists, writable output directory, DNS, and API connectivity:
+Run `--check-tools`, `--preflight`, or `--doctor` to audit external reconnaissance binaries, archive APIs, API credentials (values are always masked), Python packages, and DNS/API connectivity:
 
 ```bash
+endpoint-galaxy --check-tools
+endpoint-galaxy --preflight
 endpointgalaxy --doctor
 endpointgalaxy --doctor --offline
 endpointgalaxy --doctor --json
@@ -365,10 +375,13 @@ example.com/
 ├── wildcard_subdomains.txt   # Potential wildcard DNS matches
 ├── rejected_candidates.txt   # Invalid, malformed, or out-of-scope entries with reasons
 ├── subdomains_detailed.tsv   # Tab-separated metadata (status, wildcard, confidence, first_seen, IPs)
-├── domains.txt               # Probed host HTTP status codes (or RESOLVE:IP fallback)
+├── domains.txt               # Probed host HTTP status codes (or timeout/tls/resolve status)
+├── takeover_findings.txt     # Confidence-scored subdomain takeover candidates (when detected)
 ├── all_endpoints.txt         # Deduplicated in-scope URLs
+├── company_endpoints.txt     # Verified company-domain endpoints (with --company)
+├── endpoints_detailed.tsv    # Tab-separated endpoint URLs, sources, first_seen, HTTP status
 ├── excluded_endpoints.txt    # Filtered out-of-scope URLs
-├── sensitive_files.txt       # Potentially sensitive endpoints with match reason and HTTP status
+├── sensitive_files.txt       # Context-scored sensitive URLs with category, score, and HTTP status
 ├── alive_endpoints.txt       # HTTP status codes for all endpoints (with --alive)
 ├── report.json               # Full structured JSON report (with --json)
 └── scan_state.json           # Phase checkpoint used by --resume

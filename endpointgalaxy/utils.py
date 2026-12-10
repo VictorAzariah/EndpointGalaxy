@@ -12,8 +12,11 @@ import sys
 import tempfile
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence
+
+from .config import get_managed_tools_dir
 
 try:
     from colorama import Fore as _ColoramaFore, Style as _ColoramaStyle, init as _colorama_init
@@ -35,6 +38,12 @@ class ColorPalette:
     """TTY-aware color wrapper that disables ANSI codes in non-interactive output."""
 
     def __init__(self, enabled: Optional[bool] = None):
+        self.enabled = False
+        self.Fore: Any = _NullColor()
+        self.Style: Any = _NullColor()
+        self.configure(enabled)
+
+    def configure(self, enabled: Optional[bool] = None) -> "ColorPalette":
         if enabled is None:
             no_color = bool(os.getenv("NO_COLOR", "").strip())
             is_tty = hasattr(sys.stdout, "isatty") and sys.stdout.isatty()
@@ -51,16 +60,15 @@ class ColorPalette:
         else:
             self.Fore = _NullColor()
             self.Style = _NullColor()
+        return self
 
 
 COLORS = ColorPalette()
 
 
 def configure_colors(use_color: Optional[bool] = None) -> ColorPalette:
-    """Reconfigure global color palette based on CLI flags and TTY state."""
-    global COLORS
-    COLORS = ColorPalette(enabled=use_color)
-    return COLORS
+    """Reconfigure global color palette in place based on CLI flags and TTY state."""
+    return COLORS.configure(use_color)
 
 
 def strip_ansi(text: str) -> str:
@@ -79,6 +87,16 @@ def safe_print(text: str = "", stream=None, end: str = "\n", flush: bool = False
         print(cleaned, file=target, end=end, flush=flush)
 
 
+def mask_secret(secret: str) -> str:
+    """Return a masked representation of an API key or token for display."""
+    s = (secret or "").strip()
+    if not s:
+        return ""
+    if len(s) <= 8:
+        return "*" * len(s)
+    return f"{s[:3]}{'*' * min(8, len(s) - 6)}{s[-3:]}"
+
+
 def redact_secrets(text: str, secrets: Iterable[str] = ()) -> str:
     """Mask any known secret tokens from diagnostic messages or logs."""
     if not text:
@@ -87,8 +105,9 @@ def redact_secrets(text: str, secrets: Iterable[str] = ()) -> str:
     for secret in secrets:
         if secret and len(secret) >= 4:
             result = result.replace(secret, "[REDACTED]")
-    # Redact common key query params if present
+    # Redact common key query params and Bearer headers if present
     result = re.sub(r"([?&](?:key|apikey|api_key|token|secret)=)[^&\s]+", r"\1[REDACTED]", result, flags=re.I)
+    result = re.sub(r"(Bearer\s+)[A-Za-z0-9._\-]+", r"\1[REDACTED]", result, flags=re.I)
     return result
 
 
@@ -156,11 +175,19 @@ class DiagnosticLogger:
 
 
 def find_executable(names: Sequence[str]) -> Optional[str]:
-    """Cross-platform executable lookup across PATH and common Go/Git locations."""
+    """Cross-platform executable lookup across PATH, managed tools dir, and Go/Git dirs."""
+    managed = get_managed_tools_dir()
+    if managed.is_dir():
+        for name in names:
+            found = shutil.which(name, path=str(managed))
+            if found:
+                return found
+
     for name in names:
         found = shutil.which(name)
         if found:
             return found
+
     # Check common fallback directories where tools might live
     extra_dirs: List[Path] = []
     if os.name == "nt":
@@ -185,6 +212,67 @@ def find_executable(names: Sequence[str]) -> Optional[str]:
             if found:
                 return found
     return None
+
+
+@dataclass
+class SubprocessOutcome:
+    """Detailed subprocess execution outcome preserving exit code, stderr, and timeout state."""
+
+    returncode: int
+    stdout: str
+    stderr: str
+    timed_out: bool = False
+    error: str = ""
+
+
+def run_subprocess_detailed(
+    cmd: Sequence[str],
+    input_text: Optional[str] = None,
+    timeout: int = 60,
+    logger: Optional[DiagnosticLogger] = None,
+) -> SubprocessOutcome:
+    """Run an external command safely and return stdout, stderr, returncode, and timeout state."""
+    if not cmd:
+        return SubprocessOutcome(returncode=1, stdout="", stderr="", error="empty command")
+    cmd_list = [str(part) for part in cmd]
+    try:
+        r = subprocess.run(
+            cmd_list,
+            input=input_text,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=timeout,
+            shell=False,
+        )
+        return SubprocessOutcome(
+            returncode=r.returncode,
+            stdout=strip_ansi(r.stdout or ""),
+            stderr=strip_ansi(r.stderr or ""),
+            timed_out=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        out = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+        err = exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        msg = f"{Path(cmd_list[0]).name} timed out after {timeout}s"
+        if logger is not None:
+            logger.warn(f"[!] {msg}")
+        return SubprocessOutcome(
+            returncode=124,
+            stdout=strip_ansi(out),
+            stderr=strip_ansi(err),
+            timed_out=True,
+            error=msg,
+        )
+    except FileNotFoundError:
+        return SubprocessOutcome(returncode=127, stdout="", stderr="", error="executable not found")
+    except OSError as exc:
+        msg = f"{Path(cmd_list[0]).name} failed: {exc}"
+        if logger is not None:
+            logger.debug(msg)
+        return SubprocessOutcome(returncode=1, stdout="", stderr="", error=msg)
 
 
 def run_subprocess_capture(

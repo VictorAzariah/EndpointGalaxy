@@ -40,6 +40,7 @@ setup(
     entry_points={
         "console_scripts": [
             "endpointgalaxy=endpointgalaxy.cli:main",
+            "endpoint-galaxy=endpointgalaxy.cli:main",
         ],
     },
     classifiers=[

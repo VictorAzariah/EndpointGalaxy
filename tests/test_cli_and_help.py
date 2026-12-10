@@ -10,10 +10,11 @@ import pytest
 
 import endpoint_galaxy
 from endpointgalaxy.__version__ import __version__
-from endpointgalaxy.cli import build_parser, main
+from endpointgalaxy.cli import build_parser, colorize_help_text, main
+from endpointgalaxy.utils import configure_colors, strip_ansi
 
 
-def test_help_menu_has_all_12_groups_and_no_ansi(capsys):
+def test_help_menu_has_all_12_groups_and_color_preserves_alignment(capsys):
     parser = build_parser(prog="endpointgalaxy")
     buf = io.StringIO()
     parser.print_help(file=buf)
@@ -38,10 +39,27 @@ def test_help_menu_has_all_12_groups_and_no_ansi(capsys):
 
     # No ANSI escape codes in non-interactive help output
     assert "\x1b[" not in help_text
-    # No excessive consecutive blank lines
     assert "\n\n\n" not in help_text
-    # All option lines start cleanly indented and don't contain broken wrapping markers
-    assert "YOUR_USERNAME" not in help_text
+
+    # Colorized help preserves exact alignment when ANSI codes are stripped
+    configure_colors(True)
+    try:
+        colored = colorize_help_text(help_text)
+        assert "\x1b[" in colored
+        assert strip_ansi(colored) == help_text
+    finally:
+        configure_colors(None)
+
+
+def test_new_cli_flags_check_tools_and_preflight(capsys):
+    assert main(["--check-tools", "--offline", "--no-color"]) == 0
+    tools_out = capsys.readouterr().out
+    assert "| Tool" in tools_out
+    assert "Common Crawl" in tools_out
+
+    assert main(["--preflight", "--offline", "--no-color"]) == 0
+    pre_out = capsys.readouterr().out
+    assert "API Credential Preflight" in pre_out
 
 
 def test_version_flag(capsys):
@@ -73,11 +91,13 @@ def test_all_cli_options_parse_correctly():
         "--wordlist", "wl.txt",
         "--no-permutations",
         "--no-asn",
+        "--no-takeover",
         "--dnsx-verify",
         "--no-dns-verify",
         "--resolvers", "res.txt",
         "--otx-limit", "50",
         "--urlscan-limit", "60",
+        "--cc-index", "CC-MAIN-2026-47",
         "--no-robots",
         "--no-wayback",
         "--no-commoncrawl",
@@ -104,6 +124,10 @@ def test_all_cli_options_parse_correctly():
         "--output", "out_dir",
         "--json",
         "--resume",
+        "--check-tools",
+        "--update-tools",
+        "--preflight",
+        "--skip-preflight",
         "--verbose",
         "--debug",
         "--log-file", "scan.log",
@@ -116,6 +140,8 @@ def test_all_cli_options_parse_correctly():
     assert args.include_unresolved is True
     assert args.no_passive_apis is True
     assert args.no_asn is True
+    assert args.no_takeover is True
+    assert args.cc_index == "CC-MAIN-2026-47"
     assert args.dnsx_verify is True
     assert args.no_dns_verify is True
     assert args.otx_limit == 50
@@ -126,6 +152,10 @@ def test_all_cli_options_parse_correctly():
     assert args.output == "out_dir"
     assert args.json is True
     assert args.resume is True
+    assert args.check_tools is True
+    assert args.update_tools is True
+    assert args.preflight is True
+    assert args.skip_preflight is True
     assert args.debug is True
     assert args.offline is True
 

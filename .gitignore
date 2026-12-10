@@ -6,9 +6,12 @@
 */wildcard_subdomains.txt
 */rejected_candidates.txt
 */subdomains_detailed.tsv
+*/takeover_findings.txt
 */domains.txt
 */all_endpoints.txt
+*/company_endpoints.txt
 */excluded_endpoints.txt
+*/endpoints_detailed.tsv
 */sensitive_files.txt
 */alive_endpoints.txt
 */report.json

@@ -1,6 +1,6 @@
 # Installation Guide
 
-EndpointGalaxy (`endpointgalaxy` / `endpoint_galaxy.py`) works out of the box with Python 3.9+ on **Windows 10/11**, **Kali Linux**, **Ubuntu**, **Debian**, and other standard Linux distributions.
+EndpointGalaxy (`endpointgalaxy` / `endpoint-galaxy` / `endpoint_galaxy.py`) works out of the box with Python 3.9+ on **Windows 10/11**, **Kali Linux**, **Ubuntu**, **Debian**, and other standard Linux distributions.
 
 ---
 
@@ -61,9 +61,19 @@ python3 endpoint_galaxy.py --help
 
 EndpointGalaxy works with zero external tools installed (using built-in Python DNS, passive APIs, and archive engines). Installing optional external binaries unlocks additional coverage.
 
-### Automated Optional Tool Installer (Kali / Ubuntu / Debian)
+### Managed Tools Directory & `--update-tools`
+
+EndpointGalaxy checks an isolated managed tools directory before falling back to `PATH`:
+
+- **Windows**: `%LOCALAPPDATA%\endpointgalaxy\tools`
+- **Linux**: `~/.endpointgalaxy/tools`
+- **Custom override**: set `ENDPOINTGALAXY_TOOLS_DIR`
+
+When Go (or Python tooling) is installed, you can verify or safely install/update supported tools inside the managed directory without modifying system binaries or requiring administrator privileges:
+
 ```bash
-sudo bash install_endpointgalaxy.sh
+endpoint-galaxy --check-tools
+endpoint-galaxy --update-tools
 ```
 
 ### Manual Optional Tool Installation (Windows & Linux)
@@ -125,9 +135,11 @@ endpointgalaxy example.com --wordlist path/to/subdomains.txt --resolvers path/to
 
 ## 4. Verify Installation
 
-Run the built-in health diagnostics:
+Run the built-in health diagnostics and API credential preflight:
 
 ```bash
 endpointgalaxy --version
+endpoint-galaxy --check-tools
+endpoint-galaxy --preflight
 endpointgalaxy --doctor
 ```

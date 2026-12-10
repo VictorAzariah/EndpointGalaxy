@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -98,6 +99,8 @@ def build_parser(prog: Optional[str] = None) -> argparse.ArgumentParser:
   {prog_name} example.com --mode subdomains --no-bruteforce --json
   {prog_name} example.com --wordlist wordlists.txt --dnsx-verify --alive
   {prog_name} --doctor
+  {prog_name} --check-tools
+  {prog_name} --preflight
   {prog_name} --check-update
   {prog_name} --update
 
@@ -169,6 +172,7 @@ Environment variables:
     g_dns.add_argument("--wordlist", default="", metavar="PATH", help=f"Custom wordlist merged with built-in {len(BUILTIN_WORDLIST)}-word list")
     g_dns.add_argument("--no-permutations", action="store_true", help="Skip subdomain permutation scanning")
     g_dns.add_argument("--no-asn", action="store_true", help="Skip ASN enrichment and Amass ASN enumeration")
+    g_dns.add_argument("--no-takeover", action="store_true", help="Skip non-destructive subdomain takeover checks")
     g_dns.add_argument("--dnsx-verify", action="store_true", help="Run external DNSX verification pass")
     g_dns.add_argument("--no-dns-verify", action="store_true", help="Skip built-in multi-resolver DNS verification")
     g_dns.add_argument("--resolvers", default="", metavar="PATH", help="Custom DNS resolvers file (one IP per line)")
@@ -177,6 +181,7 @@ Environment variables:
     g_ep = parser.add_argument_group("6. Endpoint Discovery")
     g_ep.add_argument("--otx-limit", type=int, default=200, metavar="N", help="Max URLs per target from AlienVault OTX (default: 200)")
     g_ep.add_argument("--urlscan-limit", type=int, default=200, metavar="N", help="Max URLs per target from URLScan.io (default: 200)")
+    g_ep.add_argument("--cc-index", default="", metavar="ID", help="Specific CommonCrawl index ID or CDX API URL")
     g_ep.add_argument("--no-robots", action="store_true", help="Skip robots.txt and sitemap.xml parsing")
     g_ep.add_argument("--no-wayback", action="store_true", help="Skip Wayback Machine CDX API collection")
     g_ep.add_argument("--no-commoncrawl", action="store_true", help="Skip CommonCrawl index collection")
@@ -221,6 +226,10 @@ Environment variables:
     g_upd.add_argument("--version", action="store_true", help="Show installed version and exit")
     g_upd.add_argument("--check-update", action="store_true", help="Check GitHub for newer stable releases")
     g_upd.add_argument("--update", action="store_true", help="Safely update EndpointGalaxy from GitHub")
+    g_upd.add_argument("--check-tools", action="store_true", help="Verify external recon tools, versions, and archive APIs")
+    g_upd.add_argument("--update-tools", action="store_true", help="Safely update optional tools into managed directory")
+    g_upd.add_argument("--preflight", action="store_true", help="Validate configured API credentials safely and exit")
+    g_upd.add_argument("--skip-preflight", action="store_true", help="Skip API credential validation before scanning")
     g_upd.add_argument("--doctor", action="store_true", help="Check dependencies, tools, API keys, and connectivity")
 
     # 12. Debugging
@@ -228,9 +237,60 @@ Environment variables:
     g_dbg.add_argument("-v", "--verbose", action="store_true", help="Enable verbose output")
     g_dbg.add_argument("--debug", action="store_true", help="Enable debug diagnostics (redacts API secrets)")
     g_dbg.add_argument("--log-file", default="", metavar="PATH", help="Write diagnostic logs to a file")
-    g_dbg.add_argument("--offline", action="store_true", help="Skip live network checks during --doctor")
+    g_dbg.add_argument("--offline", action="store_true", help="Skip live network checks during --doctor/--check-tools/--preflight")
 
     return parser
+
+
+_SECTION_HEADER_RE = re.compile(r"^(?:\d+\.\s+[^:]+:|Examples:|Environment variables:)$")
+_OPTION_LINE_RE = re.compile(r"^(\s{2})([^\s].*?)(\s{2,})(.*)$")
+
+
+def colorize_help_text(raw_help: str) -> str:
+    """
+    Post-process plain aligned argparse help text with balanced terminal colors.
+    Applying ANSI codes AFTER alignment preserves exact column padding everywhere.
+    """
+    if not COLORS.enabled:
+        return raw_help
+
+    c_hdr = COLORS.Style.BRIGHT + COLORS.Fore.CYAN
+    c_opt = COLORS.Fore.GREEN
+    c_meta = COLORS.Fore.YELLOW
+    c_desc = COLORS.Fore.WHITE
+    c_rst = COLORS.Style.RESET_ALL
+
+    colored_lines: List[str] = []
+    in_examples = False
+    for line in raw_help.splitlines():
+        if line.startswith("usage: "):
+            rest = line[len("usage: "):]
+            colored_lines.append(f"{c_hdr}usage:{c_rst} {c_opt}{rest}{c_rst}")
+            continue
+        if _SECTION_HEADER_RE.match(line.strip()):
+            in_examples = line.strip() == "Examples:"
+            colored_lines.append(f"{c_hdr}{line}{c_rst}")
+            continue
+        if in_examples and line.startswith("  "):
+            colored_lines.append(f"{c_opt}{line}{c_rst}")
+            continue
+        m = _OPTION_LINE_RE.match(line)
+        if m:
+            indent, opt_part, spacing, desc_part = m.groups()
+            # Highlight metavars/placeholders in yellow while flags stay green
+            tokens = opt_part.split(" ")
+            styled_tokens = []
+            for tok in tokens:
+                if tok.startswith("-") or tok.endswith(","):
+                    styled_tokens.append(f"{c_opt}{tok}{c_rst}")
+                elif tok.isupper() or tok == "domain":
+                    styled_tokens.append(f"{c_meta}{tok}{c_rst}")
+                else:
+                    styled_tokens.append(f"{c_opt}{tok}{c_rst}")
+            colored_lines.append(f"{indent}{' '.join(styled_tokens)}{spacing}{c_desc}{desc_part}{c_rst}")
+            continue
+        colored_lines.append(f"{c_desc}{line}{c_rst}" if line.strip() else "")
+    return "\n".join(colored_lines) + ("\n" if raw_help.endswith("\n") else "")
 
 
 def _print_banner(quiet: bool) -> None:
@@ -289,7 +349,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except Exception:
         pass
 
+    # Intercept --help/-h cleanly after configuring colors so alignment stays exact
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    no_color_req = "--no-color" in raw_argv or bool(os.getenv("NO_COLOR", "").strip())
+    if no_color_req:
+        configure_colors(False)
+    else:
+        configure_colors(None)
+
     parser = build_parser()
+    if "-h" in raw_argv or "--help" in raw_argv:
+        safe_print(colorize_help_text(parser.format_help()), end="")
+        return 0
+
     args = parser.parse_args(argv)
 
     if args.no_color:
@@ -298,7 +370,27 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         configure_colors(None)
 
     if args.version:
-        safe_print(f"{APP_NAME} {__version__}")
+        safe_print(f"{COLORS.Fore.CYAN}{APP_NAME} {COLORS.Fore.GREEN}{__version__}{COLORS.Style.RESET_ALL}")
+        return 0
+
+    if args.check_tools:
+        from .tool_health import run_tool_health_check
+        code, _ = run_tool_health_check(offline=args.offline, json_output=args.json)
+        return code
+
+    if args.update_tools:
+        from .tool_health import update_external_tools
+        return update_external_tools()
+
+    if args.preflight:
+        from .preflight import print_preflight_summary, run_preflight
+        api_keys = resolve_api_keys(args)
+        results, _ = run_preflight(
+            api_keys,
+            offline=args.offline,
+            timeout=min(float(args.timeout), 8.0),
+        )
+        print_preflight_summary(results, show_missing=True, json_output=args.json)
         return 0
 
     if args.doctor:
@@ -321,7 +413,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     _validate_numeric_args(parser, args)
 
     if not args.domain:
-        parser.error("target domain is required unless using --version, --doctor, --check-update, or --update")
+        parser.error("target domain is required unless using --version, --doctor, --check-tools, --preflight, --check-update, or --update")
 
     missing_deps = _check_runtime_scan_dependencies()
     if missing_deps:

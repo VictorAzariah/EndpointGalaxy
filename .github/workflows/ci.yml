@@ -42,7 +42,9 @@ jobs:
         run: |
           python endpoint_galaxy.py --version
           python endpoint_galaxy.py --help
-          python endpoint_galaxy.py --doctor --offline
+          python endpoint_galaxy.py --doctor --offline --no-color
+          python endpoint_galaxy.py --check-tools --offline --no-color
+          python endpoint_galaxy.py --preflight --offline --no-color
 
       - name: Build sdist and wheel
         run: python -m build
@@ -62,6 +64,10 @@ jobs:
           "$VENV_PY" -m pip install --upgrade pip
           "$VENV_PY" -m pip install .
           cd "${{ runner.temp }}"
-          "$VENV_BIN/endpointgalaxy" --version
-          "$VENV_BIN/endpointgalaxy" --help
-          "$VENV_BIN/endpointgalaxy" --doctor --offline
+          for CMD_NAME in endpointgalaxy endpoint-galaxy; do
+            "$VENV_BIN/$CMD_NAME" --version
+            "$VENV_BIN/$CMD_NAME" --help
+            "$VENV_BIN/$CMD_NAME" --doctor --offline --no-color
+            "$VENV_BIN/$CMD_NAME" --check-tools --offline --no-color
+            "$VENV_BIN/$CMD_NAME" --preflight --offline --no-color
+          done

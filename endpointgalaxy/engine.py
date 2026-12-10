@@ -40,9 +40,11 @@ from .dns_engine import (
     verify_with_dnsx,
 )
 from .endpoints import (
+    EndpointAggregator,
     collect_for_subdomain,
-    gather_alive,
-    gather_domains,
+    gather_alive_detailed,
+    gather_domains_detailed,
+    has_media_extension,
     probe_sensitive_urls,
 )
 from .models import (
@@ -50,8 +52,13 @@ from .models import (
     DomainRecord,
     RejectedCandidate,
     ScopeType,
+    SensitiveFinding,
+    TakeoverFinding,
     ValidationCategory,
 )
+from .preflight import print_preflight_summary, run_preflight
+from .takeover import scan_takeover_candidates
+from .tool_health import TOOL_SPECS, check_single_tool
 from .passive_sources import (
     fetch_alienvault_subdomains,
     fetch_binaryedge,
@@ -557,11 +564,44 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
     )
     detector = WildcardDetector(resolver)
 
+    # ── Before-Scan Workflow: Config -> API Preflight -> Tool Health -> Scope ──
+    preflight_results = []
+    if not getattr(args, "skip_preflight", False):
+        has_any_key = any(bool(v) for v in api_keys.values())
+        if has_any_key:
+            preflight_results, api_keys = run_preflight(
+                api_keys,
+                offline=getattr(args, "offline", False),
+                timeout=min(float(getattr(args, "timeout", 12.0) or 12.0), 8.0),
+                logger=logger,
+            )
+            if not getattr(args, "quiet", False):
+                print_preflight_summary(preflight_results, show_missing=False)
+            logger.set_secrets([v for v in api_keys.values() if v])
+            disabled_msgs = [
+                f"{r.service} ({r.status})"
+                for r in preflight_results
+                if not r.enabled_for_scan and r.status != "Missing"
+            ]
+            if disabled_msgs:
+                logger.warn(f"[!] Disabled invalid/rejected integrations for this scan: {', '.join(disabled_msgs)}")
+
+    if not getattr(args, "no_external_tools", False) and not getattr(args, "quiet", False):
+        available_tools = []
+        for spec in TOOL_SPECS:
+            from .utils import find_executable
+            if find_executable(spec.executables):
+                available_tools.append(spec.name)
+        if available_tools:
+            logger.info(f"[+] External tools available: {', '.join(available_tools)}", COLORS.Fore.CYAN)
+        else:
+            logger.warn("[!] No external recon binaries detected in PATH/managed tools dir; using built-in Python sources.")
+
     active_keys = [k for k, v in api_keys.items() if v]
     if active_keys:
         logger.info(f"[+] Active API keys: {', '.join(active_keys)}", COLORS.Fore.GREEN)
     else:
-        logger.warn("[!] No API keys provided. Add keys for much better coverage.")
+        logger.warn("[!] No verified/active API keys configured; running free passive and archive sources.")
     if company:
         logger.info(f"[+] Company mode enabled: '{company}'", COLORS.Fore.GREEN)
 
@@ -590,7 +630,6 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
         sd_list = sorted(subdomains)
         atomic_write_lines(base_out / "subdomains.txt", sd_list)
 
-        # Write transparent separated category files
         resolved_list = sorted(
             r.domain for r in collector.records.values() if r.category == ValidationCategory.VALID_RESOLVED
         )
@@ -609,54 +648,131 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
         atomic_write_lines(base_out / "rejected_candidates.txt", rejected_lines)
         logger.info(f"\n[saved] {len(sd_list)} subdomains -> {base_out / 'subdomains.txt'}", COLORS.Fore.MAGENTA)
     else:
-        # Endpoints-only mode: still verify target root DNS status for metadata
+        # Endpoints-only mode: run company discovery if --company is set so Wayback/archive covers verified company domains too
+        if company:
+            logger.info(f"\n[Company Domain Lookup] Discovering assets for '{company}'...", COLORS.Fore.MAGENTA)
+            timeout_v = float(getattr(args, "timeout", 12.0) or 12.0)
+            retries_v = int(getattr(args, "retries", 2) or 2)
+            collector.add_candidates("crt.sh/org", fetch_crtsh_org(company, timeout=max(timeout_v, 25.0), retries=retries_v, logger=logger), from_company_source=True)
+            collector.add_candidates("reversewhois", fetch_reversewhois_viewdns(company, timeout=max(timeout_v, 20.0), retries=retries_v, logger=logger), from_company_source=True)
+            if not getattr(args, "no_external_tools", False):
+                collector.add_candidates("theharvester", fetch_theharvester(domain, company, logger=logger), from_company_source=True)
+            if api_keys.get("shodan"):
+                collector.add_candidates("shodan/org", fetch_shodan_org(company, api_keys["shodan"], timeout=max(timeout_v, 25.0), retries=retries_v, logger=logger), from_company_source=True)
+            if api_keys.get("censys_id") and api_keys.get("censys_secret"):
+                collector.add_candidates("censys/org", fetch_censys_org(company, api_keys["censys_id"], api_keys["censys_secret"], timeout=max(timeout_v, 25.0), retries=retries_v, logger=logger), from_company_source=True)
         classify_records_with_dns(collector, args, resolver, detector, logger=logger)
+
+    # ── Subdomain Takeover Detection (non-destructive) ────────────────────────
+    takeover_findings: List[TakeoverFinding] = []
+    if not getattr(args, "no_takeover", False):
+        in_scope_records = [
+            r for r in collector.records.values()
+            if is_in_scope(r.domain, domain) and r.category != ValidationCategory.POTENTIAL_WILDCARD
+        ]
+        if in_scope_records:
+            logger.info("\n[Subdomain Takeover Check]", COLORS.Fore.MAGENTA)
+            takeover_findings = scan_takeover_candidates(
+                in_scope_records,
+                domain,
+                resolver=resolver,
+                max_workers=min(10, max(2, args.domain_concurrency)),
+                timeout=min(float(args.timeout), 8.0),
+                logger=logger,
+            )
+            takeover_lines = [
+                "\t".join([
+                    f.subdomain,
+                    f.confidence,
+                    f.provider or "unknown",
+                    f.cname_target or "-",
+                    str(f.http_status if f.http_status is not None else "NONE"),
+                    f.reason,
+                ])
+                for f in takeover_findings
+            ]
+            atomic_write_lines(base_out / "takeover_findings.txt", takeover_lines)
+            logger.info(f"[saved] takeover_findings.txt ({len(takeover_findings)})", COLORS.Fore.MAGENTA)
 
     # Probe hosts (and finish early if subdomains-only mode)
     in_scope_endpoints: List[str] = []
+    company_endpoints: List[str] = []
     excluded_endpoints: List[str] = []
     sensitive_out: List[str] = []
+    sensitive_findings: List[SensitiveFinding] = []
     alive_lines: List[str] = []
     tool_counts: Dict[str, int] = defaultdict(int)
+    endpoint_stats: Dict[str, int] = {}
+    aggregator: Optional[EndpointAggregator] = None
 
     if not do_endpoints:
         all_hosts = sorted(subdomains)
         domain_lines: List[str] = []
         if all_hosts and not getattr(args, "no_http_probe", False):
             try:
-                domain_results = asyncio.run(gather_domains(all_hosts, args.domain_concurrency, args.timeout))
+                domain_results = asyncio.run(gather_domains_detailed(all_hosts, args.domain_concurrency, args.timeout))
             except Exception:
                 domain_results = []
-            for host, code in sorted(domain_results or [], key=lambda x: x[0]):
+            for host, code, p_status, p_err in sorted(domain_results or [], key=lambda x: x[0]):
                 if host in collector.records:
                     collector.records[host].http_status = code
                     collector.records[host].compute_confidence()
-                domain_lines.append(("ERR" if code is None else str(code)) + f"\t{host}")
+                label = str(code) if code is not None else p_status.upper()
+                domain_lines.append(f"{label}\t{host}")
         if not domain_lines:
             for h in all_hosts:
                 rec = collector.records.get(h)
                 if rec and rec.resolved_ips:
                     domain_lines.append(f"RESOLVE:{rec.resolved_ips[0]}\t{h}")
                 else:
-                    domain_lines.append(f"ERR\t{h}")
+                    domain_lines.append(f"NOT_TESTED\t{h}")
         atomic_write_lines(base_out / "domains.txt", domain_lines)
         logger.info(f"[saved] {len(domain_lines)} hosts -> {base_out / 'domains.txt'}", COLORS.Fore.MAGENTA)
     else:
         logger.info("\n[Endpoint Collection Phase]", COLORS.Fore.MAGENTA)
-        # Collect archive endpoints across all valid non-wildcard subdomains, but run active crawlers only on DNS-resolved ones
+        company_assets = sorted(
+            r.domain for r in collector.records.values()
+            if r.scope == ScopeType.COMPANY_ASSET and r.category == ValidationCategory.VALID_RESOLVED
+        )
+        aggregator = EndpointAggregator(
+            domain,
+            company_domains=company_assets,
+            strict_scope=getattr(args, "strict_scope", False),
+        )
+
+        # Collect archive endpoints across valid target subdomains + verified company domains (if --company)
         target_subs = sorted(
             {domain}
             | {
                 r.domain
                 for r in collector.records.values()
                 if r.category in (ValidationCategory.VALID_RESOLVED, ValidationCategory.VALID_UNRESOLVED)
-                and (is_in_scope(r.domain, domain) or r.scope == ScopeType.COMPANY_ASSET)
+                and is_in_scope(r.domain, domain)
             }
-        ) if do_subdomains else [domain]
+            | set(company_assets if not getattr(args, "strict_scope", False) else ())
+        )
+
+        # Pre-check root HTTP status for resolved hosts so 403/404/timeout hosts still get archive coverage
+        host_http_map: Dict[str, Tuple[Optional[int], str]] = {}
+        if not getattr(args, "no_http_probe", False):
+            live_candidates = [
+                h for h in target_subs
+                if (collector.records.get(h) is None or collector.records[h].dns_status == DnsStatus.RESOLVED)
+            ]
+            if live_candidates:
+                try:
+                    pre_probes = asyncio.run(gather_domains_detailed(live_candidates, args.domain_concurrency, min(float(args.timeout), 8.0)))
+                    for h, code, p_status, _ in pre_probes:
+                        host_http_map[h] = (code, p_status)
+                        if h in collector.records:
+                            collector.records[h].http_status = code
+                            collector.records[h].compute_confidence()
+                except Exception:
+                    pass
 
         logger.info(f"[*] Collecting endpoints across {len(target_subs)} target(s)...", COLORS.Fore.CYAN)
-        aggregated_endpoints: Set[str] = set(checkpoint.endpoints)
-        aggregated_sensitive: Dict[str, str] = dict(checkpoint.sensitive)
+        if checkpoint.endpoints:
+            aggregator.add_urls("resume_checkpoint", checkpoint.endpoints)
         for k, v in checkpoint.tool_counts.items():
             tool_counts[k] = v
 
@@ -666,38 +782,46 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
                 continue
             rec = collector.records.get(sub)
             is_live_dns = True if rec is None else (rec.dns_status == DnsStatus.RESOLVED or not do_subdomains)
+            h_code, h_pstatus = host_http_map.get(sub, (None, "not_tested"))
             logger.info(f"[>>] {sub}", COLORS.Fore.BLUE)
             try:
-                eps, sens, counts = collect_for_subdomain(
+                eps, _, counts = collect_for_subdomain(
                     sub,
                     args,
                     api_keys.get("otx"),
                     api_keys.get("urlscan"),
                     scope_root=domain,
                     is_live_dns=is_live_dns,
+                    host_http_status=h_code,
+                    host_probe_status=h_pstatus,
+                    aggregator=aggregator,
                     logger=logger,
                 )
-                aggregated_endpoints.update(eps)
-                for su, why in sens:
-                    aggregated_sensitive[su] = why
                 for k, v in counts.items():
                     tool_counts[k] += v
                 checkpoint.completed_endpoint_subs.add(sub)
-                checkpoint.endpoints = aggregated_endpoints
-                checkpoint.sensitive = aggregated_sensitive
+                checkpoint.endpoints = set(aggregator.all_eligible_urls())
                 checkpoint.tool_counts = dict(tool_counts)
                 checkpoint.save()
             except Exception as exc:
                 logger.error(f"    [!] error on {sub}: {exc}")
 
-        aggregated_endpoints.discard("")
-        all_eps = sorted(aggregated_endpoints)
-        in_scope_endpoints = [u for u in all_eps if is_in_scope(extract_host(u), domain)]
-        excluded_endpoints = [u for u in all_eps if not is_in_scope(extract_host(u), domain)]
+        in_scope_endpoints = aggregator.in_scope_urls()
+        company_endpoints = aggregator.company_candidate_urls()
+        excluded_endpoints = sorted(aggregator.out_of_scope)
 
-        logger.info(f"[scope] {len(in_scope_endpoints)} in-scope, {len(excluded_endpoints)} out-of-scope", COLORS.Fore.CYAN)
+        logger.info(
+            f"[scope] {len(in_scope_endpoints)} in-scope, "
+            f"{len(company_endpoints)} company-candidate, "
+            f"{len(excluded_endpoints)} out-of-scope, "
+            f"{aggregator.invalid_removed} invalid removed",
+            COLORS.Fore.CYAN,
+        )
         atomic_write_lines(base_out / "all_endpoints.txt", in_scope_endpoints)
         logger.info(f"[saved] {len(in_scope_endpoints)} endpoints -> {base_out / 'all_endpoints.txt'}", COLORS.Fore.MAGENTA)
+        if company_endpoints:
+            atomic_write_lines(base_out / "company_endpoints.txt", company_endpoints)
+            logger.info(f"[saved] {len(company_endpoints)} company-candidate endpoints -> {base_out / 'company_endpoints.txt'}", COLORS.Fore.CYAN)
         if excluded_endpoints:
             atomic_write_lines(base_out / "excluded_endpoints.txt", excluded_endpoints)
             logger.warn(f"[excluded] {len(excluded_endpoints)} -> {base_out / 'excluded_endpoints.txt'}")
@@ -713,69 +837,124 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
 
         domain_lines = []
         if all_hosts and not getattr(args, "no_http_probe", False):
-            try:
-                domain_results = asyncio.run(gather_domains(all_hosts, args.domain_concurrency, args.timeout))
-            except Exception as exc:
-                logger.warn(f"[domains] HTTP probe error: {exc} — falling back to DNS")
-                domain_results = []
-            for host, code in sorted(domain_results or [], key=lambda x: x[0]):
-                if host in collector.records:
-                    collector.records[host].http_status = code
-                    collector.records[host].compute_confidence()
-                domain_lines.append(("ERR" if code is None else str(code)) + f"\t{host}")
+            # Probe any hosts not already probed in pre-check
+            remaining = [h for h in all_hosts if h not in host_http_map]
+            if remaining:
+                try:
+                    domain_results = asyncio.run(gather_domains_detailed(remaining, args.domain_concurrency, args.timeout))
+                    for host, code, p_status, _ in domain_results or []:
+                        host_http_map[host] = (code, p_status)
+                        if host in collector.records:
+                            collector.records[host].http_status = code
+                            collector.records[host].compute_confidence()
+                except Exception as exc:
+                    logger.warn(f"[domains] HTTP probe error: {exc} — falling back to DNS")
+            for host in all_hosts:
+                if host in host_http_map:
+                    code, p_status = host_http_map[host]
+                    label = str(code) if code is not None else p_status.upper()
+                    domain_lines.append(f"{label}\t{host}")
         if not domain_lines:
             for h in all_hosts or [domain]:
                 res = resolver.resolve(h)
                 if res.status == DnsStatus.RESOLVED and res.ips:
                     domain_lines.append(f"RESOLVE:{res.ips[0]}\t{h}")
                 else:
-                    domain_lines.append(f"ERR\t{h}")
+                    domain_lines.append(f"NOT_TESTED\t{h}")
 
         atomic_write_lines(base_out / "domains.txt", domain_lines)
         logger.info(f"[saved] {len(domain_lines)} hosts -> {base_out / 'domains.txt'}", COLORS.Fore.MAGENTA)
 
-        # Sensitive files probing
-        from .endpoints import has_media_extension
-        to_probe = [
-            (u, why)
-            for u, why in sorted(aggregated_sensitive.items())
-            if is_in_scope(extract_host(u), domain) and not has_media_extension(u)
-        ]
-        if not to_probe:
-            atomic_write_lines(base_out / "sensitive_files.txt", [])
-            logger.info("[saved] sensitive_files.txt (0 entries)", COLORS.Fore.MAGENTA)
-        else:
-            if getattr(args, "no_http_probe", False):
-                sensitive_out = [f"{url}\t{why}\tSKIPPED" for url, why in to_probe]
-            else:
-                logger.warn(f"[sensitive] probing {len(to_probe)} items...")
-                probed = probe_sensitive_urls(
-                    to_probe,
-                    threads=args.threads,
-                    timeout=min(float(args.timeout), 8.0),
-                    quiet=getattr(args, "quiet", False),
-                )
-                for url, why in to_probe:
-                    code = probed.get(url)
-                    sensitive_out.append(f"{url}\t{why}\t{'UNKNOWN' if code is None else code}")
-            atomic_write_lines(base_out / "sensitive_files.txt", sensitive_out)
-            logger.info(f"[saved] sensitive_files.txt ({len(sensitive_out)})", COLORS.Fore.MAGENTA)
-
-        # Alive endpoints probing
+        # Alive endpoints probing (updates EndpointRecord.http_status & probe_status)
         if getattr(args, "alive", False) and in_scope_endpoints and not getattr(args, "no_http_probe", False):
             logger.warn(f"[alive] probing {len(in_scope_endpoints)} endpoints...")
             try:
-                alive_results = asyncio.run(gather_alive(in_scope_endpoints, args.threads, args.timeout))
+                alive_results = asyncio.run(gather_alive_detailed(in_scope_endpoints, args.threads, args.timeout))
             except Exception:
                 alive_results = []
+            for u, c, p_status, p_err in alive_results:
+                if u in aggregator.records:
+                    aggregator.records[u].http_status = c
+                    aggregator.records[u].probe_status = p_status
+                    aggregator.records[u].probe_error = p_err
             alive_lines = sorted(
-                [("ERR" if c is None else str(c)) + f"\t{u}" for u, c in alive_results],
-                key=lambda x: (0 if x.startswith("ERR") else int(x.split("\t", 1)[0]), x),
+                [(str(c) if c is not None else p_status.upper()) + f"\t{u}" for u, c, p_status, _ in alive_results],
+                key=lambda x: (0 if not x.split("\t", 1)[0].isdigit() else int(x.split("\t", 1)[0]), x),
             )
             atomic_write_lines(base_out / "alive_endpoints.txt", alive_lines)
             logger.info(f"[saved] alive_endpoints.txt ({len(alive_lines)})", COLORS.Fore.MAGENTA)
 
-        # Tool summary
+        # Context-aware sensitive URL classification & non-body-exposing header probe
+        sensitive_findings = [
+            f for f in aggregator.analyze_sensitive()
+            if is_in_scope(extract_host(f.url), domain) and not has_media_extension(f.url)
+        ]
+        if not sensitive_findings:
+            atomic_write_lines(base_out / "sensitive_files.txt", [])
+            logger.info("[saved] sensitive_files.txt (0 entries)", COLORS.Fore.MAGENTA)
+        else:
+            if not getattr(args, "no_http_probe", False):
+                to_probe = [(f.url, f.category) for f in sensitive_findings if aggregator.records.get(f.url, None) is None or aggregator.records[f.url].probe_status == "not_tested"]
+                if to_probe:
+                    logger.warn(f"[sensitive] probing headers of {len(to_probe)} items...")
+                    probed = probe_sensitive_urls(
+                        to_probe,
+                        threads=args.threads,
+                        timeout=min(float(args.timeout), 8.0),
+                        quiet=getattr(args, "quiet", False),
+                    )
+                    for f in sensitive_findings:
+                        if f.url in probed:
+                            f.http_status = probed[f.url]
+                            if f.url in aggregator.records:
+                                aggregator.records[f.url].http_status = probed[f.url]
+                                aggregator.records[f.url].probe_status = "tested" if probed[f.url] is not None else "connection_error"
+            for f in sensitive_findings:
+                if f.http_status is None and f.url in aggregator.records:
+                    f.http_status = aggregator.records[f.url].http_status
+                status_str = str(f.http_status) if f.http_status is not None else "NOT_TESTED"
+                sensitive_out.append(
+                    "\t".join([
+                        f.url,
+                        f.category,
+                        f.confidence,
+                        str(f.score),
+                        f.reason,
+                        ",".join(f.matched_indicators),
+                        ",".join(f.sources),
+                        status_str,
+                    ])
+                )
+            atomic_write_lines(base_out / "sensitive_files.txt", sensitive_out)
+            logger.info(f"[saved] sensitive_files.txt ({len(sensitive_out)})", COLORS.Fore.MAGENTA)
+
+        # Detailed endpoint attribution TSV
+        ep_detail_lines = ["url\tscope_class\tis_js\thttp_status\tprobe_status\tfirst_seen\tsources"]
+        for u in aggregator.all_eligible_urls():
+            rec = aggregator.records[u]
+            ep_detail_lines.append(
+                "\t".join([
+                    rec.url,
+                    rec.scope_class,
+                    str(rec.is_js).lower(),
+                    "" if rec.http_status is None else str(rec.http_status),
+                    rec.probe_status,
+                    rec.first_seen,
+                    ",".join(sorted(rec.sources)),
+                ])
+            )
+        atomic_write_lines(base_out / "endpoints_detailed.tsv", ep_detail_lines)
+
+        endpoint_stats = aggregator.build_summary_stats(sensitive_findings)
+        logger.info("\n[Endpoint Aggregation Summary]", COLORS.Fore.MAGENTA)
+        for stat_k, stat_v in endpoint_stats.items():
+            logger.info(f"  {stat_k.replace('_', ' ').title():<32}: {stat_v}", COLORS.Fore.CYAN)
+
+        if aggregator.source_errors:
+            logger.warn("\n[Source Warnings / Errors]")
+            for src_name, err_msg in sorted(aggregator.source_errors.items()):
+                logger.warn(f"  - {src_name}: {err_msg}")
+
         ordered = [
             "waybackurls", "gospider", "hakrawler", "katana", "OTX",
             "URLScan", "gau", "CommonCrawl", "wayback_cdx", "robots_sitemaps",
@@ -828,9 +1007,14 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
                 ),
                 "rejected_candidates": len(collector.rejected),
                 "in_scope_endpoints": len(in_scope_endpoints),
+                "company_candidate_endpoints": len(company_endpoints),
                 "excluded_endpoints": len(excluded_endpoints),
                 "sensitive_files": len(sensitive_out),
+                "takeover_findings": len(takeover_findings),
+                **({"endpoint_stats": endpoint_stats} if endpoint_stats else {}),
             },
+            "preflight": [p.to_dict() for p in preflight_results],
+            "takeover_findings": [f.to_dict() for f in takeover_findings],
             "subdomains": {
                 ValidationCategory.VALID_RESOLVED: [
                     r.to_dict() for r in sorted(collector.records.values(), key=lambda x: x.domain)
@@ -850,10 +1034,14 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
             },
             "endpoints": {
                 "in_scope": in_scope_endpoints,
+                "company_candidates": company_endpoints,
                 "excluded": excluded_endpoints,
                 "sensitive": sensitive_out,
+                "sensitive_findings": [f.to_dict() for f in sensitive_findings],
                 "alive": alive_lines,
                 "tool_counts": dict(tool_counts),
+                "source_errors": dict(aggregator.source_errors) if aggregator else {},
+                "detailed": [r.to_dict() for r in aggregator.records.values()] if aggregator else [],
             },
         }
         atomic_write_json(base_out / "report.json", report_payload)

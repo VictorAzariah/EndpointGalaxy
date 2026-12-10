@@ -4,6 +4,24 @@ All notable changes to EndpointGalaxy (`endpointgalaxy`) are documented in this 
 
 The format follows [Semantic Versioning](https://semver.org/).
 
+## [4.2.0] - 2026-12-10
+
+### Added
+- **External tool & archive health check (`--check-tools`, `--update-tools`)**: checks executable availability (`PATH` and managed tools directory `%LOCALAPPDATA%\endpointgalaxy\tools` / `~/.endpointgalaxy/tools`), verifies actual execution and version, validates expected CLI flags (`gau`, `waybackurls`, `hakrawler`, `gospider`, `katana`, `subfinder`, `assetfinder`, `findomain`, `amass`, `dnsx`, `puredns`, `shuffledns`, `massdns`, `dnsgen`, `altdns`, `theHarvester`, `dig`, `git`), compares against upstream GitHub releases, verifies Common Crawl & Wayback Machine APIs using `certifi`-backed TLS contexts, and safely installs/updates supported tools into the user-writable managed directory without modifying system binaries.
+- **Subdomain takeover detection (`endpointgalaxy/takeover.py`, `--no-takeover`)**: non-destructive DNS (`CNAME` + target `NXDOMAIN`) and HTTP provider fingerprint correlation across 21 cloud/hosting service groups with tiered confidence scoring (`potential`, `low`, `medium`, `high`, `manually_verified`), writing `takeover_findings.txt` and JSON entries while strictly suppressing generic 404/403/NXDOMAIN false positives.
+- **API credential preflight validation (`--preflight`, `--skip-preflight`)**: pre-scan configuration -> API preflight -> tool health -> scope validation workflow that safely validates configured provider credentials using low-impact read-only endpoints, classifies keys (`Valid`, `Invalid`, `Missing`, `Authentication rejected`, `Rate limited`, `Quota exceeded`, `Provider unavailable`, `Unable to verify`, `Disabled`), masks secrets in all output/logs, and disables only failing optional integrations rather than aborting scans.
+- **Company-mode endpoint discovery & source aggregation**: extends Wayback Machine (`CDX`), `waybackurls`, `gau`, Common Crawl, AlienVault OTX, URLScan, and crawler aggregation to `--mode endpoints --company` and `--mode both --company`, writing verified company-domain endpoints to `company_endpoints.txt`, source-attributed URLs with `first_seen` metadata to `endpoints_detailed.tsv`, and full discovery statistics to console and `report.json`.
+- **Colorful aligned `--help` output**: post-alignment ANSI color styling (`Cyan` headers, `Green` options, `Yellow` metavars, `White` descriptions) that preserves exact column padding and automatically disables colors under `--no-color`, `NO_COLOR`, or redirected output.
+- **CLI command alias `endpoint-galaxy`**: registered alongside `endpointgalaxy` in `setup.py` and handled by the Windows safe self-updater.
+
+### Fixed
+- **Common Crawl index discovery**: fixed `get_commoncrawl_indices()` using raw index `id` values lacking `-index` instead of `collinfo.json`'s `cdx-api` URL, and added multi-page pagination plus `--cc-index` selection.
+- **Wayback Machine CDX pagination & testing resilience**: fixed `fetch_wayback_cdx_detailed()` misidentifying 1-column URL rows near end-of-page as pagination `resumeKey` values, added `resumeKey` pagination and `first_seen` timestamp tracking, and applied `certifi` SSL roots in `--check-tools` so Windows hosts validate Internet Archive certificates properly.
+- **`gau`, `waybackurls`, and `hakrawler` integrations**: added CLI flag compatibility probing (`--subs`, `-h`), normalized/validated output extraction (including `hakrawler` tagged `[script] /relative` paths), duplicate removal, timeouts, and explicit non-zero/stderr failure reporting instead of silent empty successes.
+- **403 / error-responding domain endpoint discovery**: `gather_domains_detailed()` and `collect_for_subdomain()` now classify live HTTP/network failures (`401`/`403`/`404`/`429`/`5xx`, timeout, TLS error) without blocking passive archive/API collection, and `probe_sensitive_urls()` inspects headers via streaming `GET` without downloading/exposing response bodies.
+- **Sensitive URL false positives**: replaced raw substring checks (`db`, `pass`, `api`, `user`) in `looks_sensitive()` with structural token-boundary, filename, extension, query-parameter, and UI/static suppression analysis in `endpointgalaxy/sensitive.py` (`analyze_sensitive_url()`), surfacing scored, explainable findings without misclassifying `/random/abcdbxyz` or `/static/user-dashboard`.
+- **Runtime `--no-color` propagation**: `configure_colors()` now updates the shared `COLORS` singleton in place so all modules respect runtime `--no-color` / TTY toggles.
+
 ## [4.1.1] - 2026-12-10
 
 ### Changed
