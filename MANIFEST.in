@@ -1,0 +1,8 @@
+include LICENSE
+include README.md
+include INSTALL.md
+include CHANGELOG.md
+include requirements.txt
+include pathplunderer.py
+include endpoint_galaxy.py
+recursive-include endpointgalaxy *.py

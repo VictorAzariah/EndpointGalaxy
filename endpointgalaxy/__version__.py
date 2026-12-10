@@ -1,0 +1,13 @@
+"""Single authoritative version and repository metadata for EndpointGalaxy."""
+
+__version__ = "4.1.0"
+APP_NAME = "EndpointGalaxy"
+CLI_NAME = "pathplunderer"
+LEGACY_CLI_NAME = "endpointgalaxy"
+REPO_OWNER = "VictorAzariah"
+REPO_NAME = "EndpointGalaxy"
+REPO_SLUG = f"{REPO_OWNER}/{REPO_NAME}"
+REPO_URL = f"https://github.com/{REPO_SLUG}"
+REPO_GIT_URL = f"{REPO_URL}.git"
+GITHUB_API_LATEST_RELEASE = f"https://api.github.com/repos/{REPO_SLUG}/releases/latest"
+GITHUB_API_TAGS = f"https://api.github.com/repos/{REPO_SLUG}/tags"

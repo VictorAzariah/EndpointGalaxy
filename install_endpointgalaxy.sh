@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# EndpointGalaxy - Tool Installer for Kali Linux
-# Usage: sudo bash install_endpointgalaxy.sh
+# EndpointGalaxy - Optional External Tools Installer for Debian/Ubuntu/Kali Linux
+# Core Python package installation does NOT require root or this script:
+#   python3 -m pip install .
+# Usage (for optional Go/OSINT external binaries):
+#   sudo bash install_endpointgalaxy.sh
 
 set -euo pipefail
 
@@ -16,7 +19,7 @@ section() { echo -e "\n${BOLD}${MAGENTA}======== $* ========${RESET}"; }
 cmd_exists() { command -v "$1" &>/dev/null; }
 
 check_root() {
-    [[ $EUID -eq 0 ]] || { err "Run as root: sudo bash install_endpointgalaxy.sh"; exit 1; }
+    [[ $EUID -eq 0 ]] || { err "Run as root for system-wide tool install: sudo bash install_endpointgalaxy.sh"; exit 1; }
 }
 
 install_go_tool() {
@@ -25,9 +28,9 @@ install_go_tool() {
         success "$binary already installed — skipping"; SKIPPED+=("$binary"); return 0
     fi
     info "go install $binary ..."
-    if GOPATH=/root/go GOBIN=/usr/local/bin go install "$module" 2>/dev/null; then
-        if ! cmd_exists "$binary" && [[ -f "/root/go/bin/$binary" ]]; then
-            cp "/root/go/bin/$binary" /usr/local/bin/ && chmod +x "/usr/local/bin/$binary"
+    if GOPATH="${GOPATH:-/root/go}" GOBIN=/usr/local/bin go install "$module" 2>/dev/null; then
+        if ! cmd_exists "$binary" && [[ -f "${GOPATH:-/root/go}/bin/$binary" ]]; then
+            cp "${GOPATH:-/root/go}/bin/$binary" /usr/local/bin/ && chmod +x "/usr/local/bin/$binary"
         fi
         cmd_exists "$binary" \
             && { success "$binary installed"; INSTALLED+=("$binary"); } \
@@ -37,13 +40,17 @@ install_go_tool() {
     fi
 }
 
-install_pip() {
+install_pip_tool() {
     local pkg="$1"
     info "pip install $pkg ..."
-    pip3 install --break-system-packages -q "$pkg" 2>/dev/null \
-    || pip3 install -q "$pkg" 2>/dev/null \
-    && { success "pip: $pkg"; INSTALLED+=("pip:$pkg"); } \
-    || { err "pip failed: $pkg"; FAILED+=("pip:$pkg"); }
+    if python3 -m pip install -q "$pkg" 2>/dev/null; then
+        success "pip: $pkg"; INSTALLED+=("pip:$pkg")
+    elif python3 -m pip install --user -q "$pkg" 2>/dev/null; then
+        success "pip (--user): $pkg"; INSTALLED+=("pip:$pkg")
+    else
+        warn "pip skipped $pkg (use a virtualenv: python3 -m venv .venv && .venv/bin/pip install $pkg)"
+        FAILED+=("pip:$pkg")
+    fi
 }
 
 print_summary() {
@@ -55,53 +62,44 @@ print_summary() {
     if [[ ${#FAILED[@]} -gt 0 ]]; then
         echo -e "${RED}Failed (${#FAILED[@]}):${RESET}"
         for t in "${FAILED[@]}"; do echo "  x $t"; done
-        echo -e "${YELLOW}[!] Install failed tools manually — see INSTALL.md${RESET}"
+        echo -e "${YELLOW}[!] Install failed optional tools manually if needed — see INSTALL.md${RESET}"
     else
-        echo -e "${GREEN}[+] All tools installed!${RESET}"
+        echo -e "${GREEN}[+] All external tools installed!${RESET}"
     fi
 }
 
 check_root
 
 echo -e "${MAGENTA}"
-echo "  EndpointGalaxy — Kali Linux Installer"
-echo "  Covers all tools for v3.0 + v4.0"
+echo "  EndpointGalaxy (pathplunderer) — Linux External Tools Installer"
+echo "  Optional Go & OSINT binaries for Debian / Ubuntu / Kali Linux"
 echo -e "${RESET}"
 
 section "Phase 1: System Packages"
 info "apt-get update ..."
 apt-get update -qq 2>/dev/null || warn "apt update failed"
-for pkg in curl wget git python3 python3-pip golang-go dnsutils build-essential libssl-dev unzip jq; do
+for pkg in curl wget git python3 python3-pip python3-venv golang-go dnsutils build-essential libssl-dev unzip jq; do
     if dpkg -s "$pkg" &>/dev/null 2>&1; then
         success "$pkg present"; SKIPPED+=("$pkg")
     else
         apt-get install -y -qq "$pkg" 2>/dev/null \
             && { success "$pkg installed"; INSTALLED+=("$pkg"); } \
-            || warn "$pkg not in apt"
+            || warn "$pkg not available in apt"
     fi
 done
 
 section "Phase 2: Go Environment"
-export GOPATH=/root/go GOBIN=/usr/local/bin
+export GOPATH="${GOPATH:-/root/go}"
+export GOBIN=/usr/local/bin
 export PATH="$PATH:/usr/local/go/bin:$GOPATH/bin:/usr/local/bin"
-GO_MAJOR=$(go version 2>/dev/null | grep -oP 'go1\.\K[0-9]+' || echo "0")
-info "Go major: $GO_MAJOR"
-if [[ "$GO_MAJOR" -lt 19 ]]; then
-    warn "Upgrading Go to 1.22.4 ..."
-    TMP=$(mktemp -d)
-    wget -q "https://go.dev/dl/go1.22.4.linux-amd64.tar.gz" -O "$TMP/go.tar.gz"
-    rm -rf /usr/local/go && tar -C /usr/local -xzf "$TMP/go.tar.gz"
-    export PATH="$PATH:/usr/local/go/bin"; rm -rf "$TMP"
-    success "Go upgraded: $(go version | awk '{print $3}')"
-else
-    success "Go OK: $(go version | awk '{print $3}')"
+GO_MINOR=$(go version 2>/dev/null | grep -oP 'go1\.\K[0-9]+' || echo "0")
+info "Go minor: 1.$GO_MINOR"
+if [[ "$GO_MINOR" -lt 21 ]]; then
+    warn "Go >= 1.21 recommended for latest ProjectDiscovery tools (detected 1.$GO_MINOR)"
 fi
 mkdir -p "$GOPATH/bin"
 
-section "Phase 3: Python Packages"
-for pkg in httpx tldextract colorama dnspython requests; do install_pip "$pkg"; done
-
-section "Phase 4: Subdomain Discovery Tools"
+section "Phase 3: Subdomain Discovery Tools"
 install_go_tool "subfinder"   "github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest"
 install_go_tool "assetfinder" "github.com/tomnomnom/assetfinder@latest"
 
@@ -125,22 +123,12 @@ fi
 if cmd_exists "theHarvester" || cmd_exists "theharvester"; then
     success "theHarvester present"; SKIPPED+=("theHarvester")
 else
-    if apt-get install -y -qq theharvester 2>/dev/null; then
-        success "theHarvester via apt"; INSTALLED+=("theHarvester")
-    else
-        git clone -q https://github.com/laramies/theHarvester.git /opt/theHarvester 2>/dev/null || true
-        if [[ -d /opt/theHarvester ]]; then
-            pip3 install --break-system-packages -q -r /opt/theHarvester/requirements/base.txt 2>/dev/null || true
-            ln -sf /opt/theHarvester/theHarvester.py /usr/local/bin/theHarvester
-            chmod +x /opt/theHarvester/theHarvester.py
-            success "theHarvester from GitHub"; INSTALLED+=("theHarvester")
-        else
-            err "theHarvester failed"; FAILED+=("theHarvester")
-        fi
-    fi
+    apt-get install -y -qq theharvester 2>/dev/null \
+        && { success "theHarvester via apt"; INSTALLED+=("theHarvester"); } \
+        || { warn "theHarvester not installed via apt (optional)"; FAILED+=("theHarvester"); }
 fi
 
-section "Phase 5: DNS Tools"
+section "Phase 4: DNS Tools"
 install_go_tool "dnsx"       "github.com/projectdiscovery/dnsx/cmd/dnsx@latest"
 install_go_tool "shuffledns" "github.com/projectdiscovery/shuffledns/cmd/shuffledns@latest"
 install_go_tool "puredns"    "github.com/d3mondev/puredns/v2@latest"
@@ -164,33 +152,20 @@ else
     rm -rf "$TMP"
 fi
 
-cmd_exists "dnsgen" && { success "dnsgen present"; SKIPPED+=("dnsgen"); } || install_pip "dnsgen"
-cmd_exists "altdns" && { success "altdns present"; SKIPPED+=("altdns"); } || install_pip "py-altdns"
+cmd_exists "dnsgen" && { success "dnsgen present"; SKIPPED+=("dnsgen"); } || install_pip_tool "dnsgen"
+cmd_exists "altdns" && { success "altdns present"; SKIPPED+=("altdns"); } || install_pip_tool "py-altdns"
 
-section "Phase 6: URL and Endpoint Tools"
+section "Phase 5: URL and Endpoint Tools"
 install_go_tool "waybackurls" "github.com/tomnomnom/waybackurls@latest"
 install_go_tool "gau"         "github.com/lc/gau/v2/cmd/gau@latest"
 install_go_tool "gospider"    "github.com/jaeles-project/gospider@latest"
 install_go_tool "katana"      "github.com/projectdiscovery/katana/cmd/katana@latest"
+install_go_tool "hakrawler"   "github.com/hakluke/hakrawler@latest"
 
 ! cmd_exists "getallurls" && cmd_exists "gau" \
     && { ln -sf "$(command -v gau)" /usr/local/bin/getallurls; success "getallurls -> gau"; } || true
 
-if cmd_exists "hakrawler"; then
-    success "hakrawler present"; SKIPPED+=("hakrawler")
-else
-    if GOPATH=/root/go GOBIN=/usr/local/bin go install github.com/hakluke/hakrawler@latest 2>/dev/null; then
-        [[ -f /root/go/bin/hakrawler ]] && ! cmd_exists "hakrawler" \
-            && cp /root/go/bin/hakrawler /usr/local/bin/ && chmod +x /usr/local/bin/hakrawler || true
-        cmd_exists "hakrawler" \
-            && { success "hakrawler installed"; INSTALLED+=("hakrawler"); } \
-            || { err "hakrawler not found"; FAILED+=("hakrawler"); }
-    else
-        err "hakrawler go install failed"; FAILED+=("hakrawler")
-    fi
-fi
-
-section "Phase 7: Wordlists and DNS Resolvers"
+section "Phase 6: Wordlists and DNS Resolvers"
 WORDLIST_DIR="/usr/share/endpointgalaxy"
 mkdir -p "$WORDLIST_DIR"
 SECLISTS_DNS="/usr/share/seclists/Discovery/DNS"
@@ -211,7 +186,7 @@ else
         wget -q "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Discovery/DNS/subdomains-top1million-5000.txt" \
              -O "$WORDLIST_DIR/subdomains-5k.txt" 2>/dev/null \
         && { success "subdomains-5k.txt saved"; INSTALLED+=("subdomains-5k.txt"); } \
-        || warn "Download failed — built-in 400-word list will be used"
+        || warn "Download failed — built-in wordlist will be used"
     fi
 fi
 
@@ -229,58 +204,11 @@ else
     }
 fi
 
-section "Phase 8: Verification"
-echo -e "\n${BOLD}Required tools:${RESET}"
-for tool in python3 pip3 go dig git subfinder assetfinder findomain amass \
-            dnsx shuffledns puredns massdns waybackurls gau gospider hakrawler katana dnsgen; do
-    cmd_exists "$tool" \
-        && echo -e "  ${GREEN}[ok]${RESET}      $tool  ->  $(command -v "$tool")" \
-        || echo -e "  ${RED}[MISSING]${RESET} $tool"
-done
-
-echo -e "\n${BOLD}Optional tools:${RESET}"
-for tool in theHarvester altdns getallurls; do
-    cmd_exists "$tool" \
-        && echo -e "  ${GREEN}[ok]${RESET} $tool" \
-        || echo -e "  ${YELLOW}[--]${RESET} $tool  (not installed — related features skipped)"
-done
-
-echo -e "\n${BOLD}Python packages:${RESET}"
-for pkg in httpx tldextract colorama dnspython; do
-    python3 -c "import $pkg" 2>/dev/null \
-        && echo -e "  ${GREEN}[ok]${RESET} $pkg  ($(python3 -c "import $pkg; print(getattr($pkg,'__version__','ok'))" 2>/dev/null))" \
-        || echo -e "  ${RED}[MISSING]${RESET} $pkg"
-done
-
-echo -e "\n${BOLD}Wordlists:${RESET}"
-for f in "$WORDLIST_DIR/subdomains-5k.txt" "$WORDLIST_DIR/subdomains-20k.txt" "$WORDLIST_DIR/resolvers.txt"; do
-    [[ -f "$f" ]] \
-        && echo -e "  ${GREEN}[ok]${RESET} $f  ($(wc -l < "$f") lines)" \
-        || echo -e "  ${YELLOW}[--]${RESET} $f"
-done
-
-section "Phase 9: Shell PATH"
-PATH_LINE='export PATH="$PATH:/usr/local/go/bin:/root/go/bin:/usr/local/bin"'
-for RC in /root/.bashrc /root/.zshrc; do
-    [[ -f "$RC" ]] || continue
-    grep -q "go/bin" "$RC" 2>/dev/null \
-        && success "PATH already set in $RC" \
-        || { echo "$PATH_LINE" >> "$RC"; success "PATH added to $RC"; }
-done
-
 print_summary
 
 echo ""
-echo -e "${BOLD}${CYAN}Quick usage:${RESET}"
-echo ""
-echo -e "  ${GREEN}# v3.0 full scan${RESET}"
-echo "  python3 endpoint_galaxy_v3.py example.com --mode both"
-echo ""
-echo -e "  ${GREEN}# v4.0 with company name${RESET}"
-echo "  python3 endpoint_galaxy.py example.com --company \"Acme Corp\" --mode both"
-echo ""
-echo -e "  ${GREEN}# v4.0 with wordlist + DNSX verify${RESET}"
-echo "  python3 endpoint_galaxy.py example.com --wordlist /usr/share/endpointgalaxy/subdomains-5k.txt --dnsx-verify"
-echo ""
-echo -e "${YELLOW}[!] Reload shell: source ~/.bashrc${RESET}"
-echo -e "${GREEN}[+] EndpointGalaxy install complete! Happy hunting.${RESET}"
+echo -e "${BOLD}${CYAN}Next steps (install Python package inside a virtual environment):${RESET}"
+echo "  python3 -m venv .venv && source .venv/bin/activate"
+echo "  python3 -m pip install ."
+echo "  pathplunderer --doctor"
+echo "  pathplunderer --help"

@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test-and-package:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies and build tools
+        run: |
+          python -m pip install --upgrade pip setuptools wheel build pytest
+          python -m pip install -r requirements.txt
+
+      - name: Run automated test suite
+        run: python -m pytest -v
+
+      - name: Test direct execution
+        run: |
+          python pathplunderer.py --version
+          python pathplunderer.py --help
+          python pathplunderer.py --doctor --offline
+          python endpoint_galaxy.py --version
+
+      - name: Build sdist and wheel
+        run: python -m build
+
+      - name: Test pip installation in isolated venv
+        shell: bash
+        run: |
+          python -m venv .ci-venv
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            VENV_PY=".ci-venv/Scripts/python.exe"
+            VENV_BIN=".ci-venv/Scripts"
+          else
+            VENV_PY=".ci-venv/bin/python"
+            VENV_BIN=".ci-venv/bin"
+          fi
+          "$VENV_PY" -m pip install --upgrade pip
+          "$VENV_PY" -m pip install .
+          cd "${{ runner.temp }}"
+          "$VENV_BIN/pathplunderer" --version
+          "$VENV_BIN/pathplunderer" --help
+          "$VENV_BIN/pathplunderer" --doctor --offline
+          "$VENV_BIN/endpointgalaxy" --version

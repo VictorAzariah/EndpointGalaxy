@@ -1,0 +1,154 @@
+"""Tests for CLI parsing, aligned help output, version flag, and backward compatibility."""
+
+from __future__ import annotations
+
+import io
+import re
+import sys
+
+import pytest
+
+import endpoint_galaxy
+from endpointgalaxy.__version__ import __version__
+from endpointgalaxy.cli import build_parser, main
+
+
+def test_help_menu_has_all_12_groups_and_no_ansi(capsys):
+    parser = build_parser(prog="pathplunderer")
+    buf = io.StringIO()
+    parser.print_help(file=buf)
+    help_text = buf.getvalue()
+
+    expected_groups = [
+        "1. General Options:",
+        "2. Target and Scope:",
+        "3. Subdomain Discovery:",
+        "4. Company and Organization Discovery:",
+        "5. DNS Options:",
+        "6. Endpoint Discovery:",
+        "7. HTTP Probing:",
+        "8. API Configuration:",
+        "9. Performance and Timeouts:",
+        "10. Output and Reporting:",
+        "11. Update and Version:",
+        "12. Debugging:",
+    ]
+    for grp in expected_groups:
+        assert grp in help_text
+
+    # No ANSI escape codes in non-interactive help output
+    assert "\x1b[" not in help_text
+    # No excessive consecutive blank lines
+    assert "\n\n\n" not in help_text
+    # All option lines start cleanly indented and don't contain broken wrapping markers
+    assert "YOUR_USERNAME" not in help_text
+
+
+def test_version_flag(capsys):
+    rc = main(["--version"])
+    assert rc == 0
+    out = capsys.readouterr().out.strip()
+    assert out == f"EndpointGalaxy {__version__}"
+
+
+def test_all_cli_options_parse_correctly():
+    parser = build_parser(prog="pathplunderer")
+    args = parser.parse_args([
+        "example.com",
+        "--mode", "subdomains",
+        "--quiet",
+        "--no-color",
+        "--strict-scope",
+        "--include-unresolved",
+        "--no-external-tools",
+        "--no-amass-passive",
+        "--no-amass-active",
+        "--no-assetfinder",
+        "--no-subfinder",
+        "--no-findomain",
+        "--no-passive-apis",
+        "--company", "Acme Corp",
+        "--no-zone-transfer",
+        "--no-bruteforce",
+        "--wordlist", "wl.txt",
+        "--no-permutations",
+        "--no-asn",
+        "--dnsx-verify",
+        "--no-dns-verify",
+        "--resolvers", "res.txt",
+        "--otx-limit", "50",
+        "--urlscan-limit", "60",
+        "--no-robots",
+        "--no-wayback",
+        "--no-commoncrawl",
+        "--alive",
+        "--no-http-probe",
+        "--otx-key", "k1",
+        "--urlscan-key", "k2",
+        "--shodan-key", "k3",
+        "--securitytrails-key", "k4",
+        "--virustotal-key", "k5",
+        "--fullhunt-key", "k6",
+        "--binaryedge-key", "k7",
+        "--chaos-key", "k8",
+        "--censys-id", "k9",
+        "--censys-secret", "k10",
+        "--zoomeye-key", "k11",
+        "--leakix-key", "k12",
+        "--ipinfo-token", "k13",
+        "--threads", "15",
+        "--domain-concurrency", "8",
+        "--timeout", "9.5",
+        "--dns-timeout", "2.5",
+        "--retries", "3",
+        "--output", "out_dir",
+        "--json",
+        "--resume",
+        "--verbose",
+        "--debug",
+        "--log-file", "scan.log",
+        "--offline",
+    ])
+    assert args.domain == "example.com"
+    assert args.mode == "subdomains"
+    assert args.company == "Acme Corp"
+    assert args.strict_scope is True
+    assert args.include_unresolved is True
+    assert args.no_passive_apis is True
+    assert args.no_asn is True
+    assert args.dnsx_verify is True
+    assert args.no_dns_verify is True
+    assert args.otx_limit == 50
+    assert args.threads == 15
+    assert args.timeout == 9.5
+    assert args.dns_timeout == 2.5
+    assert args.retries == 3
+    assert args.output == "out_dir"
+    assert args.json is True
+    assert args.resume is True
+    assert args.debug is True
+    assert args.offline is True
+
+
+@pytest.mark.parametrize("bad_argv", [
+    [],
+    ["not_a_valid_domain"],
+    ["192.168.1.1"],
+    ["https://example.com/login"],
+    ["example.com", "--threads", "0"],
+    ["example.com", "--timeout", "0"],
+    ["example.com", "--dns-timeout", "-1"],
+])
+def test_invalid_cli_arguments_fail_cleanly(bad_argv):
+    with pytest.raises(SystemExit) as exc:
+        main(bad_argv)
+    assert exc.value.code == 2
+
+
+def test_legacy_endpoint_galaxy_exports_remain_available():
+    assert endpoint_galaxy.__version__ == __version__
+    assert callable(endpoint_galaxy.is_valid_hostname)
+    assert callable(endpoint_galaxy.run_subdomain_discovery)
+    assert callable(endpoint_galaxy.fetch_crtsh)
+    assert callable(endpoint_galaxy.main)
+    assert len(endpoint_galaxy.BUILTIN_WORDLIST) > 400

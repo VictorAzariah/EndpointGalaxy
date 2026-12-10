@@ -1,11 +1,18 @@
 # ── Output folders (scan results) ────────────────────────────────────────────
 # Each scan creates a folder named after the target domain — ignore them all
 */subdomains.txt
+*/validated_subdomains.txt
+*/unresolved_subdomains.txt
+*/wildcard_subdomains.txt
+*/rejected_candidates.txt
+*/subdomains_detailed.tsv
 */domains.txt
 */all_endpoints.txt
 */excluded_endpoints.txt
 */sensitive_files.txt
 */alive_endpoints.txt
+*/report.json
+*/scan_state.json
 
 # Ignore any folder that looks like a domain output
 *.com/
