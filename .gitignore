@@ -14,6 +14,9 @@
 */endpoints_detailed.tsv
 */sensitive_files.txt
 */alive_endpoints.txt
+*/report.html
+*/report.docx
+*/report.pdf
 */report.json
 */scan_state.json
 

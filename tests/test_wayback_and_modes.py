@@ -66,7 +66,7 @@ def test_wayback_cdx_pagination_metadata_and_error_reporting(monkeypatch):
     assert fail.status_code == 503
 
 
-def test_wayback_and_aggregation_in_company_endpoints_mode(monkeypatch, tmp_path, clean_env):
+def test_wayback_and_aggregation_in_company_endpoints_mode(monkeypatch, capsys, tmp_path, clean_env):
     out_dir = tmp_path / "company_scan"
 
     monkeypatch.setattr(engine, "fetch_crtsh_org", lambda *a, **kw: ["acme-subsidiary.com", "unrelated-noise.org"])
@@ -112,20 +112,32 @@ def test_wayback_and_aggregation_in_company_endpoints_mode(monkeypatch, tmp_path
         "-o", str(out_dir),
     ])
     assert rc == 0
+    cli_out = capsys.readouterr().out
+
+    # Only all_endpoints.txt is written as a .txt file; no other .txt/.tsv files
+    assert [p.name for p in sorted(out_dir.glob("*.txt"))] == ["all_endpoints.txt"]
+    assert list(out_dir.glob("*.tsv")) == []
+    assert (out_dir / "report.html").is_file()
+    assert (out_dir / "report.docx").is_file()
+    assert (out_dir / "report.pdf").is_file()
 
     in_scope = (out_dir / "all_endpoints.txt").read_text(encoding="utf-8").splitlines()
-    company_eps = (out_dir / "company_endpoints.txt").read_text(encoding="utf-8").splitlines()
-    excluded = (out_dir / "excluded_endpoints.txt").read_text(encoding="utf-8").splitlines()
-
     assert in_scope == ["https://acme.com/api/v1/app.js"]
-    assert company_eps == ["https://acme-subsidiary.com/portal/login"]
-    assert excluded == ["https://evil-thirdparty.org/bad"]
+
+    # Company endpoints, excluded endpoints, and company domain appear in CLI and HTML report
+    assert "https://acme-subsidiary.com/portal/login" in cli_out
+    assert "https://evil-thirdparty.org/bad" in cli_out
+    html_txt = (out_dir / "report.html").read_text(encoding="utf-8")
+    assert "https://acme-subsidiary.com/portal/login" in html_txt
+    assert "https://evil-thirdparty.org/bad" in html_txt
 
     report = json.loads((out_dir / "report.json").read_text(encoding="utf-8"))
     stats = report["summary"]["endpoint_stats"]
     assert stats["javascript_files"] == 1
     assert stats["historical_urls"] >= 2
     assert stats["out_of_scope_excluded"] == 1
+    assert report["endpoints"]["company_candidates"] == ["https://acme-subsidiary.com/portal/login"]
+    assert report["endpoints"]["excluded"] == ["https://evil-thirdparty.org/bad"]
 
 
 def test_http_403_and_error_responses_preserve_archive_endpoints(monkeypatch, tmp_path):

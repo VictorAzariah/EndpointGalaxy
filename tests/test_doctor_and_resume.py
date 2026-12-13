@@ -37,7 +37,7 @@ def test_doctor_cli_flag(capsys, tmp_path):
     assert "Core environment is healthy" in out
 
 
-def test_full_scan_categories_outputs_json_and_resume(monkeypatch, tmp_path, clean_env):
+def test_full_scan_categories_outputs_json_and_resume(monkeypatch, capsys, tmp_path, clean_env):
     out_dir = tmp_path / "scan_out"
 
     # Mock passive sources and external tools for deterministic offline scan test
@@ -90,24 +90,26 @@ def test_full_scan_categories_outputs_json_and_resume(monkeypatch, tmp_path, cle
         "-o", str(out_dir),
     ])
     assert rc == 0
+    cli_out = capsys.readouterr().out
 
-    assert (out_dir / "subdomains.txt").read_text(encoding="utf-8").splitlines() == [
-        "api.example.com",
-        "example.com",
-    ]
-    assert (out_dir / "validated_subdomains.txt").read_text(encoding="utf-8").splitlines() == [
-        "api.example.com",
-        "example.com",
-    ]
-    assert (out_dir / "unresolved_subdomains.txt").read_text(encoding="utf-8").splitlines() == [
-        "dead.example.com",
-    ]
-    assert (out_dir / "wildcard_subdomains.txt").read_text(encoding="utf-8").splitlines() == [
-        "wc-guess.example.com",
-    ]
-    rejected_txt = (out_dir / "rejected_candidates.txt").read_text(encoding="utf-8")
-    assert "otherdomain.net" in rejected_txt
-    assert "https://bad.example.com/path" in rejected_txt
+    # Subdomains-only mode creates zero .txt/.tsv files; all findings are in CLI + HTML/DOCX/PDF/JSON
+    assert list(out_dir.glob("*.txt")) == []
+    assert list(out_dir.glob("*.tsv")) == []
+    assert (out_dir / "report.html").is_file()
+    assert (out_dir / "report.docx").is_file()
+    assert (out_dir / "report.pdf").is_file()
+
+    assert "DOMAINS & SUBDOMAINS (SEGMENTED)" in cli_out
+    assert "api.example.com" in cli_out
+    assert "dead.example.com" in cli_out
+    assert "wc-guess.example.com" in cli_out
+    assert "otherdomain.net" in cli_out
+    assert "https://bad.example.com/path" in cli_out
+
+    html_txt = (out_dir / "report.html").read_text(encoding="utf-8")
+    assert "api.example.com" in html_txt
+    assert "wc-guess.example.com" in html_txt
+    assert "otherdomain.net" in html_txt
 
     report = json.loads((out_dir / "report.json").read_text(encoding="utf-8"))
     assert report["summary"]["valid_resolved"] == 2

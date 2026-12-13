@@ -20,11 +20,16 @@ from .__version__ import __version__
 from .config import get_managed_tools_dir
 
 try:
-    from colorama import Fore as _ColoramaFore, Style as _ColoramaStyle, init as _colorama_init
+    from colorama import Fore as _ColoramaFore, Style as _ColoramaStyle
+    try:
+        from colorama import just_fix_windows_console as _colorama_fix_console
+    except ImportError:
+        _colorama_fix_console = None
     _COLORAMA_AVAILABLE = True
 except Exception:
     _ColoramaFore = None
     _ColoramaStyle = None
+    _colorama_fix_console = None
     _COLORAMA_AVAILABLE = False
 
 _ANSI_ESCAPE_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
@@ -47,14 +52,18 @@ class ColorPalette:
     def configure(self, enabled: Optional[bool] = None) -> "ColorPalette":
         if enabled is None:
             no_color = bool(os.getenv("NO_COLOR", "").strip())
-            is_tty = hasattr(sys.stdout, "isatty") and sys.stdout.isatty()
+            try:
+                is_tty = hasattr(sys.stdout, "isatty") and sys.stdout.isatty()
+            except Exception:
+                is_tty = False
             enabled = (not no_color) and is_tty
         self.enabled = bool(enabled) and _COLORAMA_AVAILABLE
-        if self.enabled:
+        if self.enabled and _colorama_fix_console is not None:
             try:
-                _colorama_init(autoreset=True)
+                # Enables Windows VT100 processing in-place without wrapping/breaking sys.stdout
+                _colorama_fix_console()
             except Exception:
-                self.enabled = False
+                pass
         if self.enabled and _ColoramaFore is not None and _ColoramaStyle is not None:
             self.Fore = _ColoramaFore
             self.Style = _ColoramaStyle
@@ -80,11 +89,14 @@ def strip_ansi(text: str) -> str:
 def safe_print(text: str = "", stream=None, end: str = "\n", flush: bool = False) -> None:
     """Print text safely even on Windows consoles with non-UTF-8 codepages."""
     target = stream if stream is not None else sys.stdout
+    out_text = text
+    if COLORS.enabled and "\x1b[" in out_text and COLORS.Style.RESET_ALL and not out_text.endswith(COLORS.Style.RESET_ALL):
+        out_text = f"{out_text}{COLORS.Style.RESET_ALL}"
     try:
-        print(text, file=target, end=end, flush=flush)
+        print(out_text, file=target, end=end, flush=flush)
     except UnicodeEncodeError:
         enc = getattr(target, "encoding", None) or "ascii"
-        cleaned = text.encode(enc, errors="replace").decode(enc, errors="replace")
+        cleaned = out_text.encode(enc, errors="replace").decode(enc, errors="replace")
         print(cleaned, file=target, end=end, flush=flush)
 
 
@@ -371,6 +383,37 @@ def atomic_write_text(path: str | Path, content: str) -> Path:
         ) as tf:
             tmp_path = tf.name
             tf.write(content)
+            tf.flush()
+            try:
+                os.fsync(tf.fileno())
+            except OSError:
+                pass
+        os.replace(tmp_path, dest)
+        tmp_path = None
+        return dest
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
+def atomic_write_bytes(path: str | Path, data: bytes) -> Path:
+    """Write binary data atomically using a temporary file in the same directory."""
+    dest = Path(path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Optional[str] = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=str(dest.parent),
+            prefix=f".{dest.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tf:
+            tmp_path = tf.name
+            tf.write(data)
             tf.flush()
             try:
                 os.fsync(tf.fileno())

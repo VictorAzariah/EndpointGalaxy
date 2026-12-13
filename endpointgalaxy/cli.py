@@ -218,7 +218,7 @@ Environment variables:
     # 10. Output and Reporting
     g_out = parser.add_argument_group("10. Output and Reporting")
     g_out.add_argument("-o", "--output", default="", metavar="DIR", help="Output directory (default: ./<domain>)")
-    g_out.add_argument("--json", action="store_true", help="Write structured JSON report (report.json)")
+    g_out.add_argument("--json", action="store_true", help="Also write structured JSON report (report.json)")
     g_out.add_argument("--resume", action="store_true", help="Resume an interrupted scan from scan_state.json")
 
     # 11. Update and Version

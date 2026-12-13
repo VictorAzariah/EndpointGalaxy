@@ -14,7 +14,7 @@
 [![Python](https://img.shields.io/badge/Python-3.9%2B-blue?style=flat-square&logo=python)](https://python.org)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-purple?style=flat-square)](https://github.com/VictorAzariah/EndpointGalaxy)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-4.2.1-orange?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-4.3.0-orange?style=flat-square)](CHANGELOG.md)
 
 </div>
 
@@ -270,7 +270,7 @@ endpointgalaxy example.com --company "Acme Corp" \
 | Option | Description |
 |---|---|
 | `-o, --output DIR` | Output directory (default: `./<domain>`) |
-| `--json` | Write structured JSON report (`report.json`) |
+| `--json` | Also write structured JSON report (`report.json`) |
 | `--resume` | Resume an interrupted scan from `scan_state.json` |
 
 ### 11. Update and Version
@@ -365,25 +365,15 @@ endpointgalaxy --update
 
 ## 15. Output Structure
 
-All scan outputs are written atomically inside `./<domain>/` (or the directory passed to `-o/--output`):
+All scan results are presented in segmented colourful CLI tables and written atomically inside `./<domain>/` (or the directory passed to `-o/--output`). Only `all_endpoints.txt` is generated as a `.txt` file; all categorized domains, host probes, takeovers, sensitive URLs, and endpoint classifications are included cleanly inside `report.html`, `report.docx`, and `report.pdf`:
 
 ```text
 example.com/
-├── subdomains.txt            # Validated, DNS-resolved subdomains (or +unresolved with --include-unresolved)
-├── validated_subdomains.txt  # Strictly valid and DNS-resolved non-wildcard subdomains
-├── unresolved_subdomains.txt # Syntactically valid subdomains not currently resolving
-├── wildcard_subdomains.txt   # Potential wildcard DNS matches
-├── rejected_candidates.txt   # Invalid, malformed, or out-of-scope entries with reasons
-├── subdomains_detailed.tsv   # Tab-separated metadata (status, wildcard, confidence, first_seen, IPs)
-├── domains.txt               # Probed host HTTP status codes (or timeout/tls/resolve status)
-├── takeover_findings.txt     # Confidence-scored subdomain takeover candidates (when detected)
-├── all_endpoints.txt         # Deduplicated in-scope URLs
-├── company_endpoints.txt     # Verified company-domain endpoints (with --company)
-├── endpoints_detailed.tsv    # Tab-separated endpoint URLs, sources, first_seen, HTTP status
-├── excluded_endpoints.txt    # Filtered out-of-scope URLs
-├── sensitive_files.txt       # Context-scored sensitive URLs with category, score, and HTTP status
-├── alive_endpoints.txt       # HTTP status codes for all endpoints (with --alive)
-├── report.json               # Full structured JSON report (with --json)
+├── all_endpoints.txt         # Deduplicated in-scope URLs (the sole .txt output, in endpoint modes)
+├── report.html               # Colourful, segmented, searchable HTML5 dashboard
+├── report.docx               # Colourful, segmented Word report (Landscape OOXML)
+├── report.pdf                # Colourful, segmented multi-page PDF report
+├── report.json               # Full structured JSON report (when --json is passed)
 └── scan_state.json           # Phase checkpoint used by --resume
 ```
 

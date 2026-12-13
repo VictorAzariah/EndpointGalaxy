@@ -4,6 +4,21 @@ All notable changes to EndpointGalaxy (`endpointgalaxy`) are documented in this 
 
 The format follows [Semantic Versioning](https://semver.org/).
 
+## [4.3.0] - 2026-12-13
+
+### Added
+- **Unified segmented colourful CLI + HTML, DOCX & PDF reporting (`endpointgalaxy/reporting.py`)**:
+  - Prints complete, color-coded, segmented terminal tables for executive summary, API preflight/source diagnostics, all domain/subdomain categories (resolved, probed hosts, company domains, unresolved valid, wildcards, rejected), subdomain takeover indicators, sensitive URL findings, live `--alive` statuses, JavaScript assets, company endpoints, and out-of-scope exclusions.
+  - Automatically exports three standalone colourful segmented reports under the scan output directory using pure Python standard library primitives (no heavy OS/C dependencies):
+    - `report.html` (dark-theme interactive dashboard with jump navigation, KPI cards, status/confidence badges, live table search, and print stylesheet)
+    - `report.docx` (Landscape A4 OOXML Word document with shaded cover banner, pastel/status cells, repeating dark table headers, and XML control-char sanitization)
+    - `report.pdf` (Landscape A4 multi-page compressed PDF 1.4 vector report with RGB KPI cards, section banners, striped wrapped tables, and page footers)
+- **Atomic binary output (`atomic_write_bytes`)**: safely writes `.docx` and `.pdf` outputs without leaving partial/corrupted files on interruption.
+
+### Changed
+- **Minimal `.txt` footprint**: `all_endpoints.txt` is now the **only** `.txt` file generated during endpoint scans; all other domain, subdomain, takeover, sensitive, host probe, and endpoint metadata outputs are surfaced directly in CLI and exported in `report.html`, `report.docx`, and `report.pdf` (plus optional `report.json` with `--json`).
+- **Windows terminal ANSI handling**: switched `ColorPalette` to `colorama.just_fix_windows_console()` with automatic trailing reset in `safe_print()`, preventing stdout wrapper conflicts across piped/captured streams.
+
 ## [4.2.1] - 2026-12-13
 
 ### Fixed
