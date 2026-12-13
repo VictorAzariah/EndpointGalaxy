@@ -230,3 +230,76 @@ def test_source_archive_mode_gives_safe_recovery_without_overwriting(tmp_path, m
     out = capsys.readouterr().out
     assert "without Git metadata" in out
     assert "git clone" in out
+
+
+def test_linux_pip_update_includes_break_system_packages_outside_venv(monkeypatch, capsys):
+    ctx = updater.InstallContext(mode="pip", root_path=Path("/usr/local/lib/python3.14/dist-packages/endpointgalaxy"))
+    monkeypatch.setattr(updater.sys, "platform", "linux")
+    monkeypatch.setattr(updater, "_in_virtualenv", lambda: False)
+    monkeypatch.setattr(updater, "_find_locked_windows_launchers", lambda: [])
+    monkeypatch.setattr(
+        updater,
+        "fetch_latest_github_release",
+        lambda timeout=15.0: (
+            {"tag": "v4.9.0", "version": "4.9.0", "name": "v4.9.0", "html_url": "u", "zipball_url": "https://example/v4.9.0.zip"},
+            "",
+        ),
+    )
+
+    seen_cmds = []
+
+    def fake_run(cmd, cwd=None, timeout=120):
+        seen_cmds.append(cmd)
+        if cmd[1:4] == ["-m", "pip", "--version"]:
+            return 0, "pip 26.3 from /usr/lib/python3/dist-packages/pip (python 3.14)", ""
+        if cmd[1:4] == ["-m", "pip", "install"]:
+            assert "--break-system-packages" in cmd
+            assert cmd[-1] == "https://example/v4.9.0.zip"
+            return 0, "Successfully installed", ""
+        if cmd[1] == "-c":
+            return 0, "4.9.0", ""
+        return 1, "", "unexpected"
+
+    monkeypatch.setattr(updater, "_run_cmd", fake_run)
+    assert updater._update_pip_install(ctx) == 0
+    assert any("--break-system-packages" in c for c in seen_cmds)
+
+    # Inside virtualenv on Linux: omit --break-system-packages
+    monkeypatch.setattr(updater, "_in_virtualenv", lambda: True)
+    seen_venv = []
+
+    def fake_run_venv(cmd, cwd=None, timeout=120):
+        seen_venv.append(cmd)
+        if cmd[1:4] == ["-m", "pip", "--version"]:
+            return 0, "pip 26.3", ""
+        if cmd[1:4] == ["-m", "pip", "install"]:
+            assert "--break-system-packages" not in cmd
+            return 0, "Successfully installed", ""
+        if cmd[1] == "-c":
+            return 0, "4.9.0", ""
+        return 1, "", "unexpected"
+
+    monkeypatch.setattr(updater, "_run_cmd", fake_run_venv)
+    assert updater._update_pip_install(ctx) == 0
+
+    # PEP 668 retry helper falls back when externally-managed error occurs cleanly
+    monkeypatch.setattr(updater, "_in_virtualenv", lambda: False)
+    attempts = []
+
+    def fake_pep668_retry(cmd, cwd=None, timeout=120):
+        attempts.append(cmd)
+        if "--break-system-packages" not in cmd:
+            return 1, "", "error: externally-managed-environment"
+        return 0, "ok", ""
+
+    monkeypatch.setattr(updater, "_run_cmd", fake_pep668_retry)
+    # Trigger retry path when pip_version_out didn't pre-enable flag
+    rc, _, _ = updater._run_pip_install_with_pep668_fallback(["--upgrade", "x.zip"], pip_version_out="pip 22.0.2")
+    assert rc == 0
+    assert len(attempts) == 2
+    assert "--break-system-packages" in attempts[1]
+
+
+def test_windows_pip_update_omits_break_system_packages(monkeypatch):
+    monkeypatch.setattr(updater.sys, "platform", "win32")
+    assert updater.should_use_break_system_packages("pip 26.3") is False

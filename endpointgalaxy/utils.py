@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
+from .__version__ import __version__
 from .config import get_managed_tools_dir
 
 try:
@@ -414,7 +415,7 @@ def http_request_with_retry(
     """Perform an httpx request with rate-limit (429) and transient failure retries."""
     import httpx
 
-    req_headers = {"User-Agent": "EndpointGalaxy/4.1"}
+    req_headers = {"User-Agent": f"EndpointGalaxy/{__version__}"}
     if headers:
         req_headers.update(headers)
 
@@ -453,7 +454,24 @@ def http_request_with_retry(
                     logger.debug(f"[{source_name}] transport error ({exc}), retrying in {wait:.1f}s")
                 time.sleep(wait)
                 continue
-            raise
+            # Clean fallback via urllib3/requests in case httpx/httpcore hits an OS socket glitch
+            try:
+                import requests as _requests
+
+                if logger is not None:
+                    logger.debug(f"[{source_name}] trying requests transport fallback after httpx error")
+                return _requests.request(
+                    method.upper(),
+                    url,
+                    headers=req_headers,
+                    params=params,
+                    json=json_body,
+                    auth=auth,
+                    timeout=timeout,
+                    allow_redirects=follow_redirects,
+                )
+            except Exception:
+                raise exc
     if last_exc:
         raise last_exc
     return None

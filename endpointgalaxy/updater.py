@@ -8,11 +8,12 @@ import os
 import re
 import subprocess
 import sys
+import sysconfig
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .__version__ import (
     APP_NAME,
@@ -49,6 +50,82 @@ def parse_version_tuple(ver: str) -> Tuple[int, ...]:
 
 def is_newer_version(latest: str, current: str) -> bool:
     return parse_version_tuple(latest) > parse_version_tuple(current)
+
+
+def _in_virtualenv() -> bool:
+    """Return True if executing inside a virtual environment or conda environment."""
+    return bool(os.getenv("VIRTUAL_ENV") or os.getenv("CONDA_PREFIX")) or (
+        getattr(sys, "prefix", "") != getattr(sys, "base_prefix", "")
+    )
+
+
+def _is_externally_managed_env() -> bool:
+    """Detect PEP 668 EXTERNALLY-MANAGED Python installations (Debian/Ubuntu/Kali)."""
+    candidates: List[Path] = []
+    try:
+        stdlib = sysconfig.get_path("stdlib")
+        if stdlib:
+            candidates.append(Path(stdlib) / "EXTERNALLY-MANAGED")
+    except Exception:
+        pass
+    try:
+        candidates.append(Path(sys.prefix) / "EXTERNALLY-MANAGED")
+    except Exception:
+        pass
+    return any(p.is_file() for p in candidates)
+
+
+def _parse_pip_version(pip_version_out: str) -> Tuple[int, ...]:
+    m = re.search(r"pip\s+(\d+\.\d+(?:\.\d+)?)", pip_version_out or "", re.I)
+    return parse_version_tuple(m.group(1)) if m else (0, 0, 0)
+
+
+def should_use_break_system_packages(pip_version_out: str = "") -> bool:
+    """
+    Determine whether pip updates on Linux should include --break-system-packages
+    (for PEP 668 system Python installs outside virtual environments).
+    """
+    if not sys.platform.startswith("linux") or _in_virtualenv():
+        return False
+    if _is_externally_managed_env():
+        return True
+    pip_ver = _parse_pip_version(pip_version_out)
+    return pip_ver >= (23, 0, 1)
+
+
+def build_pip_install_cmd(pip_args: Sequence[str], *, break_system_packages: bool = False) -> List[str]:
+    cmd = [sys.executable, "-m", "pip", "install"]
+    if break_system_packages and "--break-system-packages" not in pip_args:
+        cmd.append("--break-system-packages")
+    cmd.extend(pip_args)
+    return cmd
+
+
+def _run_pip_install_with_pep668_fallback(
+    pip_args: Sequence[str],
+    *,
+    cwd: Optional[Path] = None,
+    timeout: int = 180,
+    pip_version_out: str = "",
+) -> Tuple[int, str, str]:
+    """
+    Run `pip install` using `--break-system-packages` on non-venv Linux installs when
+    supported, with automatic retry/fallback on PEP 668 errors or legacy pip versions.
+    """
+    use_bsp = should_use_break_system_packages(pip_version_out)
+    cmd = build_pip_install_cmd(pip_args, break_system_packages=use_bsp)
+    rc, out, err = _run_cmd(cmd, cwd=cwd, timeout=timeout)
+    combined = f"{err}\n{out}".lower()
+
+    if rc != 0 and not use_bsp and sys.platform.startswith("linux") and "externally-managed" in combined:
+        retry_cmd = build_pip_install_cmd(pip_args, break_system_packages=True)
+        return _run_cmd(retry_cmd, cwd=cwd, timeout=timeout)
+
+    if rc != 0 and use_bsp and "no such option: --break-system-packages" in combined:
+        fallback_cmd = build_pip_install_cmd(pip_args, break_system_packages=False)
+        return _run_cmd(fallback_cmd, cwd=cwd, timeout=timeout)
+
+    return rc, out, err
 
 
 def _find_git_root(start: Path) -> Optional[Path]:
@@ -278,17 +355,19 @@ def _update_git_checkout(ctx: InstallContext, timeout: int = 90) -> int:
     # Sync Python dependencies if requirements.txt is present
     req_file = repo_root / "requirements.txt"
     if req_file.is_file():
-        rc_pip, _, _ = _run_cmd([sys.executable, "-m", "pip", "--version"], timeout=15)
+        rc_pip, pip_ver_out, _ = _run_cmd([sys.executable, "-m", "pip", "--version"], timeout=15)
         if rc_pip == 0:
             safe_print(COLORS.Fore.CYAN + "[*] Checking Python dependencies...")
-            rc_dep, _, dep_err = _run_cmd(
-                [sys.executable, "-m", "pip", "install", "--upgrade", "-r", str(req_file)],
+            rc_dep, _, dep_err = _run_pip_install_with_pep668_fallback(
+                ["--upgrade", "-r", str(req_file)],
                 cwd=repo_root,
                 timeout=180,
+                pip_version_out=pip_ver_out,
             )
             if rc_dep != 0:
                 safe_print(COLORS.Fore.YELLOW + f"[!] Dependency sync warning: {dep_err[:240]}")
-                safe_print(f"    Run manually in your virtual environment: {sys.executable} -m pip install -r requirements.txt")
+                bsp_flag = "--break-system-packages " if should_use_break_system_packages(pip_ver_out) else ""
+                safe_print(f"    Run manually: {sys.executable} -m pip install {bsp_flag}-r requirements.txt")
 
     # Verify updated version via fresh subprocess
     entry = repo_root / "endpoint_galaxy.py"
@@ -410,7 +489,7 @@ def _find_locked_windows_launchers() -> List[Path]:
 
 def _update_pip_install(ctx: InstallContext, timeout: int = 180) -> int:
     safe_print(COLORS.Fore.CYAN + f"[*] Detected pip installation (Python: {sys.executable})")
-    rc_pip, _, pip_err = _run_cmd([sys.executable, "-m", "pip", "--version"], timeout=15)
+    rc_pip, pip_ver_out, pip_err = _run_cmd([sys.executable, "-m", "pip", "--version"], timeout=15)
     if rc_pip != 0:
         safe_print(COLORS.Fore.RED + f"[!] pip is not available for {sys.executable}: {pip_err}")
         return 1
@@ -426,6 +505,7 @@ def _update_pip_install(ctx: InstallContext, timeout: int = 180) -> int:
         return 0
 
     archive_url = release["zipball_url"]
+    bsp_hint = "--break-system-packages " if should_use_break_system_packages(pip_ver_out) else ""
     locked_exes = _find_locked_windows_launchers()
     if locked_exes:
         safe_print(
@@ -440,7 +520,7 @@ def _update_pip_install(ctx: InstallContext, timeout: int = 180) -> int:
         safe_print("    Run the update via Python module mode instead:")
         safe_print(f"      \"{sys.executable}\" -m endpointgalaxy --update")
         safe_print("    Or directly with pip:")
-        safe_print(f"      \"{sys.executable}\" -m pip install --upgrade \"{archive_url}\"")
+        safe_print(f"      \"{sys.executable}\" -m pip install {bsp_hint}--upgrade \"{archive_url}\"")
         return 1
 
     safe_print(COLORS.Fore.CYAN + f"[*] Updating EndpointGalaxy: {__version__} -> {latest_ver} ({release['tag']})")
@@ -448,15 +528,18 @@ def _update_pip_install(ctx: InstallContext, timeout: int = 180) -> int:
     staged = _stage_windows_launchers_for_upgrade()
     upgrade_ok = False
     try:
-        rc, out, err = _run_cmd(
-            [sys.executable, "-m", "pip", "install", "--upgrade", "--no-input", archive_url],
+        rc, out, err = _run_pip_install_with_pep668_fallback(
+            ["--upgrade", "--no-input", archive_url],
             timeout=timeout,
+            pip_version_out=pip_ver_out,
         )
         if rc != 0:
             safe_print(COLORS.Fore.RED + f"[!] pip upgrade failed (rc={rc}): {err or out}")
-            if "permission" in (err or "").lower() or "access is denied" in (err or "").lower() or "externally-managed" in (err or "").lower():
+            err_low = (err or "").lower()
+            if "permission" in err_low or "access is denied" in err_low or "externally-managed" in err_low:
+                hint_flags = "--break-system-packages " if (bsp_hint or "externally-managed" in err_low) else ""
                 safe_print("    Recovery: run upgrade using Python module mode or inside your virtualenv:")
-                safe_print(f"    \"{sys.executable}\" -m pip install --upgrade \"{archive_url}\"")
+                safe_print(f"    \"{sys.executable}\" -m pip install {hint_flags}--upgrade \"{archive_url}\"")
             return 1
 
         v_rc, v_out, v_err = _run_cmd(
@@ -493,9 +576,10 @@ def run_update() -> int:
     elif err:
         safe_print(f"[*] Could not reach GitHub releases: {err}")
 
+    bsp_flag = "--break-system-packages " if should_use_break_system_packages() else ""
     safe_print("\nSafe update options:")
-    safe_print(f"  1. Clone via Git for automatic updates:")
+    safe_print("  1. Clone via Git for automatic updates:")
     safe_print(f"       git clone {REPO_URL}.git")
-    safe_print(f"  2. Or install as a package via pip:")
-    safe_print(f"       {sys.executable} -m pip install --upgrade git+{REPO_URL}.git")
+    safe_print("  2. Or install as a package via pip:")
+    safe_print(f"       {sys.executable} -m pip install {bsp_flag}--upgrade git+{REPO_URL}.git")
     return 1

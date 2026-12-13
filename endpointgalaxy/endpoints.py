@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import json
+import os
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -250,8 +251,30 @@ def get_commoncrawl_indices(
     except Exception as exc:
         if logger:
             logger.debug(f"[CommonCrawl] collinfo lookup failed: {exc}")
-    _COMMONCRAWL_CACHE = [_normalize_cc_endpoint(i) for i in COMMONCRAWL_FALLBACK_INDICES]
-    return _COMMONCRAWL_CACHE
+    # Return fallbacks without permanently caching failures in _COMMONCRAWL_CACHE
+    return [_normalize_cc_endpoint(i) for i in COMMONCRAWL_FALLBACK_INDICES]
+
+
+def _is_connection_refused_msg(text: str) -> bool:
+    low = (text or "").lower()
+    return (
+        "connection refused" in low
+        or "errno 111" in low
+        or "winerror 10061" in low
+        or "econnrefused" in low
+    )
+
+
+def _format_cc_unavailable_hint(err_msg: str) -> str:
+    if not _is_connection_refused_msg(err_msg):
+        return err_msg
+    proxy_vars = [
+        k for k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
+        if os.environ.get(k, "").strip()
+    ]
+    if proxy_vars:
+        return f"{err_msg} (check active proxy env {', '.join(proxy_vars)} or network access to index.commoncrawl.org)"
+    return f"{err_msg} (index.commoncrawl.org refused TCP connection — upstream rate limit, firewall/VPN block, or temporary outage)"
 
 
 def fetch_commoncrawl_detailed(
@@ -260,22 +283,37 @@ def fetch_commoncrawl_detailed(
     indices: Optional[Sequence[str]] = None,
     max_pages: int = 2,
     timeout: float = 25.0,
-    retries: int = 1,
+    retries: int = 2,
     logger: Optional[DiagnosticLogger] = None,
 ) -> SourceFetchResult:
     """
-    Fetch archived URLs from CommonCrawl CDX API endpoints with pagination,
-    validation, deduplication, and explicit error reporting.
+    Fetch archived URLs from CommonCrawl CDX API endpoints with compact fields,
+    pagination, validation, deduplication, and circuit breaking on connection refusal.
     """
     seen: Set[str] = set()
     urls: List[str] = []
+    explicit_indices = indices is not None
     idx_list = [_normalize_cc_endpoint(i) for i in indices] if indices is not None else get_commoncrawl_indices(logger=logger)
     successful_queries = 0
     errors: List[str] = []
+    consecutive_refusals = 0
+    target_healthy_indices = len(idx_list) if explicit_indices else min(2, len(idx_list))
 
-    for endpoint in idx_list:
+    for idx_pos, endpoint in enumerate(idx_list):
+        if successful_queries >= target_healthy_indices and not explicit_indices:
+            break
+        if consecutive_refusals >= 2:
+            break
+
         for page in range(max(1, max_pages)):
-            params: Dict[str, Any] = {"url": f"*.{domain}/*", "output": "json"}
+            if idx_pos > 0 or page > 0:
+                time.sleep(0.25)
+            params: Dict[str, Any] = {
+                "url": f"*.{domain}/*",
+                "output": "json",
+                "fl": "url",
+                "limit": "1000",
+            }
             if page > 0:
                 params["page"] = str(page)
             try:
@@ -284,17 +322,23 @@ def fetch_commoncrawl_detailed(
                     endpoint,
                     params=params,
                     timeout=timeout,
-                    retries=retries,
+                    retries=max(1, int(retries)),
                     logger=logger,
                     source_name="CommonCrawl",
                 )
             except Exception as exc:
-                errors.append(f"{endpoint}: {exc}")
+                msg = f"{endpoint}: {exc}"
+                errors.append(msg)
+                if _is_connection_refused_msg(str(exc)):
+                    consecutive_refusals += 1
+                else:
+                    consecutive_refusals = 0
                 break
 
             if r is None:
                 errors.append(f"{endpoint}: no response")
                 break
+            consecutive_refusals = 0
             if r.status_code == 404:
                 # 404 on CommonCrawl CDX API simply means no records for that domain in this index
                 successful_queries += 1
@@ -330,7 +374,7 @@ def fetch_commoncrawl_detailed(
                 break
 
     if successful_queries == 0 and errors:
-        err_msg = "; ".join(errors[:3])
+        err_msg = _format_cc_unavailable_hint("; ".join(errors[:2]))
         print(COLORS.Fore.YELLOW + f"    [CommonCrawl] unavailable: {err_msg}")
         return SourceFetchResult(source="CommonCrawl", ok=False, items=urls, error=err_msg)
 
@@ -338,7 +382,12 @@ def fetch_commoncrawl_detailed(
         print(COLORS.Fore.CYAN + f"    [CommonCrawl] {len(urls)} URLs")
     elif logger:
         logger.detail("    [CommonCrawl] 0 records across queried indices", COLORS.Fore.YELLOW)
-    return SourceFetchResult(source="CommonCrawl", ok=True, items=urls)
+    return SourceFetchResult(
+        source="CommonCrawl",
+        ok=True,
+        items=urls,
+        metadata={"connection_refused": False, "url_count": len(urls)},
+    )
 
 
 def fetch_commoncrawl(
@@ -602,6 +651,8 @@ class EndpointAggregator:
         self.invalid_removed: int = 0
         self.source_counts: Dict[str, int] = defaultdict(int)
         self.source_errors: Dict[str, str] = {}
+        self.cc_queried_domains: Dict[str, int] = {}
+        self.cc_unavailable_error: str = ""
 
     def classify_url_scope(self, url: str) -> str:
         host = extract_host(url)
@@ -815,13 +866,32 @@ def collect_for_subdomain(
             pass
 
     if not getattr(args, "no_commoncrawl", False):
-        try:
-            cc_res = fetch_commoncrawl_detailed(sub, indices=cc_indices, timeout=max(timeout, 20.0), retries=min(retries, 1), logger=logger)
-            if aggregator is not None:
-                aggregator.record_source_result(cc_res)
-            _record_list("CommonCrawl", cc_res.items)
-        except Exception:
-            pass
+        skip_cc = False
+        if aggregator is not None:
+            if aggregator.cc_unavailable_error:
+                skip_cc = True
+            elif sub != root and is_in_scope(sub, root) and root in aggregator.cc_queried_domains and aggregator.cc_queried_domains[root] < 1000:
+                # Wildcard query *.<root>/* already returned the full non-truncated CommonCrawl set
+                skip_cc = True
+
+        if not skip_cc:
+            try:
+                cc_res = fetch_commoncrawl_detailed(
+                    sub,
+                    indices=cc_indices,
+                    timeout=max(timeout, 20.0),
+                    retries=max(1, retries),
+                    logger=logger,
+                )
+                if aggregator is not None:
+                    aggregator.record_source_result(cc_res)
+                    if cc_res.ok:
+                        aggregator.cc_queried_domains[sub] = len(cc_res.items)
+                    elif _is_connection_refused_msg(cc_res.error):
+                        aggregator.cc_unavailable_error = cc_res.error
+                _record_list("CommonCrawl", cc_res.items)
+            except Exception:
+                pass
 
     if not getattr(args, "no_robots", False) and allow_active_crawl:
         try:

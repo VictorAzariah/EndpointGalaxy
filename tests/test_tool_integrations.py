@@ -189,3 +189,52 @@ def test_tool_health_check_classifications(monkeypatch, capsys):
     online_gau = tool_health.check_single_tool(gau_spec, offline=False, upstream_lookup_fn=lambda repo: "2.2.3")
     assert online_gau.status == "Outdated"
     assert online_gau.latest_version == "2.2.3"
+
+
+def test_commoncrawl_connection_refused_circuit_breaker_and_params(monkeypatch):
+    monkeypatch.setattr(endpoints, "_COMMONCRAWL_CACHE", None)
+    calls = []
+
+    def fake_refuse(method, url, **kw):
+        calls.append((url, kw.get("params") or {}))
+        raise OSError("[Errno 111] Connection refused")
+
+    monkeypatch.setattr(endpoints, "http_request_with_retry", fake_refuse)
+    res = endpoints.fetch_commoncrawl_detailed(
+        "example.com",
+        indices=["CC-MAIN-2026-47", "CC-MAIN-2026-43", "CC-MAIN-2026-39", "CC-MAIN-2026-33"],
+        retries=1,
+    )
+    assert res.ok is False
+    # Must stop after 2 consecutive connection refusals instead of hammering indices 3 & 4
+    assert len(calls) == 2
+    assert all(p.get("fl") == "url" and p.get("limit") == "1000" for _, p in calls)
+    assert "Connection refused" in res.error
+
+    # Verify per-scan aggregator skips redundant sub-calls once cc_unavailable_error is set
+    agg = endpoints.EndpointAggregator("example.com")
+    cc_invocations = {"n": 0}
+
+    def counting_cc(*a, **kw):
+        cc_invocations["n"] += 1
+        return endpoints.SourceFetchResult("CommonCrawl", False, items=[], error="[Errno 111] Connection refused")
+
+    monkeypatch.setattr(endpoints, "fetch_commoncrawl_detailed", counting_cc)
+    monkeypatch.setattr(endpoints, "fetch_wayback_cdx_detailed", lambda *a, **kw: endpoints.SourceFetchResult("wayback_cdx", True, items=[]))
+    monkeypatch.setattr(endpoints, "fetch_otx_full", lambda *a, **kw: [])
+    monkeypatch.setattr(endpoints, "fetch_urlscan", lambda *a, **kw: [])
+
+    class Args:
+        timeout = 5.0
+        retries = 1
+        no_external_tools = True
+        no_wayback = True
+        no_commoncrawl = False
+        no_robots = True
+        otx_limit = 10
+        urlscan_limit = 10
+        cc_index = ""
+
+    endpoints.collect_for_subdomain("example.com", Args(), None, None, scope_root="example.com", aggregator=agg)
+    endpoints.collect_for_subdomain("api.example.com", Args(), None, None, scope_root="example.com", aggregator=agg)
+    assert cc_invocations["n"] == 1

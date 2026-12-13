@@ -4,6 +4,12 @@ All notable changes to EndpointGalaxy (`endpointgalaxy`) are documented in this 
 
 The format follows [Semantic Versioning](https://semver.org/).
 
+## [4.2.1] - 2026-12-13
+
+### Fixed
+- **Linux `--update` PEP 668 (`--break-system-packages`)**: `updater.py` automatically includes `--break-system-packages` for non-virtualenv Linux `pip` upgrades and `requirements.txt` syncs when PEP 668 (`EXTERNALLY-MANAGED`) or pip `>= 23.0.1` is detected, with automatic retry fallback on `externally-managed-environment` errors and updated manual recovery instructions.
+- **Common Crawl reliability & `[Errno 111] Connection refused` resilience**: `fetch_commoncrawl_detailed()` now requests compact fields (`fl=url`, `limit=1000`), queries up to the top 2 healthy indices by default (falling back cleanly on `5xx`), spaces consecutive queries, short-circuits on consecutive TCP connection refusals with actionable proxy/firewall diagnostics, avoids re-hammering Common Crawl across already-covered subdomains in a scan, and adds a `requests` transport fallback inside `http_request_with_retry()`.
+
 ## [4.2.0] - 2026-12-10
 
 ### Added

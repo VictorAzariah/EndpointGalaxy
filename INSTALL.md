@@ -52,7 +52,7 @@ python3 -m pip install -r requirements.txt
 python3 endpoint_galaxy.py --help
 ```
 
-> **Note on PEP 668 (Debian/Kali/Ubuntu)**: Using a virtual environment (`python3 -m venv .venv`) is recommended so `pip` works cleanly without administrator privileges or `--break-system-packages`.
+> **Note on PEP 668 (Debian/Kali/Ubuntu)**: Using a virtual environment (`python3 -m venv .venv`) is recommended for initial installation so `pip` works cleanly without administrator privileges or `--break-system-packages`. When running `endpointgalaxy --update` later outside a virtual environment on PEP 668 Linux systems, EndpointGalaxy automatically supplies `--break-system-packages`.
 > Legacy `python setup.py install` is also supported where `setuptools` is installed, though `python -m pip install .` is recommended.
 
 ---
