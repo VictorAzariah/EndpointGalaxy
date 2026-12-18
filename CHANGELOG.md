@@ -4,6 +4,14 @@ All notable changes to EndpointGalaxy (`endpointgalaxy`) are documented in this 
 
 The format follows [Semantic Versioning](https://semver.org/).
 
+## [4.4.0] - 2026-12-18
+
+### Added
+- **Startup missing-tools visibility**: scan initialization now lists both available external tools and missing external tools (plus `--check-tools`/`--update-tools` tip) in the terminal and records `tool_inventory` in CLI, HTML, DOCX, PDF, and JSON reports.
+- **JavaScript secret & key scanner (`endpointgalaxy/js_secrets.py`, `--no-js-secrets`, `--js-max-files`)**:
+  - Safely streams in-scope `.js` assets (capped at 2 MiB per file, skipping benign minified vendor libraries, dead links, and soft-404 HTML responses) to detect AWS/GCP/GitHub/GitLab/Stripe/Slack/Discord/SendGrid/Mailgun/AI keys, private keys, database credential URIs, JWT/Bearer tokens, and high-entropy secret assignments.
+  - Strictly masks all secret values (`masked_value`) and context snippets (including adjacent tokens on minified single-line bundles) so plaintext credentials never appear in CLI output, logs, or `.html`/`.docx`/`.pdf`/`.json` reports.
+
 ## [4.3.0] - 2026-12-13
 
 ### Added

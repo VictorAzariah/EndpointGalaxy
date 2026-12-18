@@ -14,7 +14,7 @@
 [![Python](https://img.shields.io/badge/Python-3.9%2B-blue?style=flat-square&logo=python)](https://python.org)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-purple?style=flat-square)](https://github.com/VictorAzariah/EndpointGalaxy)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-4.3.0-orange?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-4.4.0-orange?style=flat-square)](CHANGELOG.md)
 
 </div>
 
@@ -47,7 +47,7 @@ It combines **15+ passive intelligence sources**, organization-name discovery, m
 - **Noise rejection**: rejects URLs, paths, query strings, IPv4/IPv6 addresses, emails/userinfo, and malformed wildcards before results enter reports.
 - **Wildcard DNS resilience**: probes random cryptographic labels across `A`, `AAAA`, and `CNAME` records (including sub-zones and rotating IPs).
 - **Transparent categories**: cleanly separates valid DNS-resolved domains, unresolved valid domains, potential wildcards, and rejected candidates.
-- **Machine-readable output**: optional `--json` (`report.json`) and `subdomains_detailed.tsv` with source attribution, DNS status, wildcard flags, `first_seen` timestamps, HTTP status, and confidence classification.
+- **Machine-readable & colourful document output**: optional `--json` (`report.json`) plus segmented colourful CLI tables and `report.html`, `report.docx`, and `report.pdf` reports with source attribution, DNS status, wildcard flags, `first_seen` timestamps, HTTP status, JS secrets, and confidence classification.
 
 ### Endpoint Collection, Takeover Checks & Probing
 - **Wayback Machine** (`CDX` API with `resumeKey` pagination + `waybackurls`) in **both** individual domain mode and `--company` mode
@@ -57,7 +57,8 @@ It combines **15+ passive intelligence sources**, organization-name discovery, m
 - **403 & error-host resilience**: passive/archive discovery continues cleanly even when live targets return `401`, `403`, `404`, `429`, `5xx`, timeouts, or TLS errors
 - **Non-destructive subdomain takeover checks**: correlates dangling `CNAME` records and provider fingerprints (`potential` to `manually_verified`), suppressing generic 404/NXDOMAIN false positives
 - **Context-aware sensitive URL classification**: structural scoring over path segments, extensions, filenames, and query parameter metadata instead of noisy substring matching
-- **API credential preflight & tool health**: `--preflight` safely validates configured keys before scanning; `--check-tools` audits 18 external binaries plus Common Crawl and Wayback APIs
+- **JavaScript secret & key scanner**: safely streams in-scope `.js` assets (skipping vendor libs & HTML error pages) to detect exposed cloud/API keys, tokens, webhooks, and DB credentials using regex + Shannon entropy with strict value masking
+- **API credential preflight & tool health**: `--preflight` safely validates configured keys before scanning; `--check-tools` audits 18 external binaries plus Common Crawl and Wayback APIs; scan startup lists both available and missing external tools
 
 ---
 
@@ -233,6 +234,8 @@ endpointgalaxy example.com --company "Acme Corp" \
 | `--no-robots` | Skip `robots.txt` and `sitemap.xml` parsing |
 | `--no-wayback` | Skip Wayback Machine CDX API collection |
 | `--no-commoncrawl` | Skip CommonCrawl index collection |
+| `--no-js-secrets` | Skip reading `.js` files for exposed keys/secrets |
+| `--js-max-files N` | Max in-scope `.js` files to scan for secrets (default: `100`) |
 
 ### 7. HTTP Probing
 | Option | Description |

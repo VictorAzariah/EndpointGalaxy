@@ -185,6 +185,8 @@ Environment variables:
     g_ep.add_argument("--no-robots", action="store_true", help="Skip robots.txt and sitemap.xml parsing")
     g_ep.add_argument("--no-wayback", action="store_true", help="Skip Wayback Machine CDX API collection")
     g_ep.add_argument("--no-commoncrawl", action="store_true", help="Skip CommonCrawl index collection")
+    g_ep.add_argument("--no-js-secrets", action="store_true", help="Skip reading .js files for exposed keys/secrets")
+    g_ep.add_argument("--js-max-files", type=int, default=100, metavar="N", help="Max in-scope .js files to scan for secrets (default: 100)")
 
     # 7. HTTP Probing
     g_http = parser.add_argument_group("7. HTTP Probing")
@@ -318,6 +320,8 @@ def _validate_numeric_args(parser: argparse.ArgumentParser, args: argparse.Names
         parser.error("--otx-limit must be >= 0")
     if args.urlscan_limit < 0:
         parser.error("--urlscan-limit must be >= 0")
+    if getattr(args, "js_max_files", 100) < 1:
+        parser.error("--js-max-files must be >= 1")
 
 
 def _check_runtime_scan_dependencies() -> List[str]:

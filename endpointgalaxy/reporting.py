@@ -58,9 +58,9 @@ def _tone_for_value(value: Any) -> str:
         return "muted"
     if any(k in txt for k in ("high", "critical", "rejected", "tls_error", "quota", "invalid", "manually_verified")):
         return "danger"
-    if any(k in txt for k in ("medium", "potential", "timeout", "rate limit", "unresolved", "403", "warning", "unavailable")):
+    if any(k in txt for k in ("medium", "potential", "timeout", "rate limit", "unresolved", "403", "warning", "unavailable", "missing")):
         return "warn"
-    if any(k in txt for k in ("valid", "resolved", "good", "working", "tested")):
+    if any(k in txt for k in ("valid", "resolved", "good", "working", "tested", "available")):
         return "good"
     if any(k in txt for k in ("wildcard", "company")):
         return "purple"
@@ -109,7 +109,9 @@ def _unpack_report(report_data: Dict[str, Any]) -> Dict[str, Any]:
         "domain_hosts": report_data.get("domain_hosts") or [],
         "takeover": report_data.get("takeover_findings") or [],
         "preflight": report_data.get("preflight") or [],
+        "tool_inventory": report_data.get("tool_inventory") or {},
         "sens_findings": endpoints.get("sensitive_findings") or [],
+        "js_secrets": endpoints.get("js_secrets") or [],
         "alive_rows": endpoints.get("alive_detailed") or [],
         "js_rows": endpoints.get("javascript_urls") or [],
         "company_eps": endpoints.get("company_candidates") or [],
@@ -186,7 +188,11 @@ def print_segmented_cli_report(
     domain_hosts = ctx["domain_hosts"]
     takeover = ctx["takeover"]
     preflight = ctx["preflight"]
+    tool_inv = ctx["tool_inventory"]
+    avail_tools = tool_inv.get("available") or []
+    missing_tools = tool_inv.get("missing") or []
     sens_findings = ctx["sens_findings"]
+    js_secrets = ctx["js_secrets"]
     alive_rows = ctx["alive_rows"]
     js_rows = ctx["js_rows"]
     company_eps = ctx["company_eps"]
@@ -210,14 +216,20 @@ def print_segmented_cli_report(
         ("Probed Hosts", len(domain_hosts)),
         ("Subdomain Takeover Indicators", len(takeover)),
         ("Sensitive URL Findings", len(sens_findings)),
+        ("JS Secrets / Keys Found", len(js_secrets)),
+        ("Available External Tools", len(avail_tools)),
+        ("Missing External Tools", len(missing_tools)),
         ("In-Scope Endpoints", summary.get("in_scope_endpoints", 0)),
         ("Company-Candidate Endpoints", len(company_eps)),
         ("Out-of-Scope Excluded URLs", len(excluded_eps)),
     ]
     _print_cli_table(["Metric", "Count"], kv_rows, col_widths=(36, 12), empty_msg="")
 
-    if preflight or src_errors:
-        _print_cli_section("PREFLIGHT & SOURCE DIAGNOSTICS")
+    if preflight or src_errors or avail_tools or missing_tools:
+        _print_cli_section("PREFLIGHT, TOOL INVENTORY & DIAGNOSTICS")
+        if avail_tools or missing_tools:
+            tool_rows = [(t, "Available") for t in avail_tools] + [(t, "Missing") for t in missing_tools]
+            _print_cli_table(["External Tool", "Status"], tool_rows, col_widths=(26, 16), tone_cols=(1,))
         if preflight:
             pf_rows = [
                 (p.get("service", ""), p.get("masked_key") or "--", p.get("status", ""), p.get("detail", ""))
@@ -358,6 +370,26 @@ def print_segmented_cli_report(
         empty_msg="  No contextual sensitive URLs flagged.",
     )
 
+    _print_cli_section("JAVASCRIPT SECRETS & KEYS (MASKED)", f"count={len(js_secrets)}")
+    _print_cli_table(
+        ["Severity", "Conf.", "Secret Type", "Masked Value", "Line", "JS URL", "Context Snippet"],
+        [
+            (
+                j.get("severity", ""),
+                j.get("confidence", ""),
+                j.get("secret_type", ""),
+                j.get("masked_value", ""),
+                j.get("line_number", ""),
+                j.get("url", ""),
+                j.get("context_snippet", ""),
+            )
+            for j in js_secrets
+        ],
+        col_widths=(10, 8, 24, 18, 6, 32, 34),
+        tone_cols=(0, 1),
+        empty_msg="  No exposed API keys or secrets identified in scanned JS files.",
+    )
+
     if report_data.get("mode") in ("endpoints", "both"):
         _print_cli_section("ENDPOINT DISCOVERY & BREAKDOWN")
         if ep_stats:
@@ -475,7 +507,11 @@ def render_html_report(report_data: Dict[str, Any]) -> str:
     domain_hosts = ctx["domain_hosts"]
     takeover = ctx["takeover"]
     preflight = ctx["preflight"]
+    tool_inv = ctx["tool_inventory"]
+    avail_tools = tool_inv.get("available") or []
+    missing_tools = tool_inv.get("missing") or []
     sens_findings = ctx["sens_findings"]
+    js_secrets = ctx["js_secrets"]
     alive_rows = ctx["alive_rows"]
     js_rows = ctx["js_rows"]
     company_eps = ctx["company_eps"]
@@ -495,6 +531,8 @@ def render_html_report(report_data: Dict[str, Any]) -> str:
         ("Probed Hosts", len(domain_hosts), "kpi-info"),
         ("Takeover Alerts", len(takeover), "kpi-danger" if takeover else "kpi-good"),
         ("Sensitive Findings", len(sens_findings), "kpi-warn" if sens_findings else "kpi-info"),
+        ("JS Secrets / Keys", len(js_secrets), "kpi-danger" if js_secrets else "kpi-good"),
+        ("Missing Tools", len(missing_tools), "kpi-warn" if missing_tools else "kpi-good"),
         ("In-Scope Endpoints", summary.get("in_scope_endpoints", 0), "kpi-cyan"),
         ("Company Endpoints", len(company_eps), "kpi-purple"),
         ("Out-of-Scope Excluded", len(excluded_eps), "kpi-muted"),
@@ -536,6 +574,13 @@ def render_html_report(report_data: Dict[str, Any]) -> str:
         [(k, v) for k, v in sorted(src_errors.items())],
         badge_cols=(0,),
         empty_msg="No source warnings or transport errors occurred.",
+    )
+    tool_inv_table = _html_table(
+        ["External Tool", "Availability"],
+        [(t, "Available") for t in avail_tools] + [(t, "Missing") for t in missing_tools],
+        badge_cols=(1,),
+        mono_cols=(0,),
+        empty_msg="Tool inventory not recorded.",
     )
 
     resolved_table = _html_table(
@@ -658,6 +703,27 @@ def render_html_report(report_data: Dict[str, Any]) -> str:
         badge_cols=(1, 3),
         mono_cols=(4, 5),
         empty_msg="No sensitive URLs identified.",
+    )
+
+    js_secrets_table = _html_table(
+        ["Severity", "Confidence", "Secret Type", "Masked Value", "Line", "HTTP", "JS URL", "Context Snippet", "Sources"],
+        [
+            (
+                j.get("severity", ""),
+                j.get("confidence", ""),
+                j.get("secret_type", ""),
+                j.get("masked_value", ""),
+                j.get("line_number", ""),
+                j.get("http_status") if j.get("http_status") is not None else "-",
+                j.get("url", ""),
+                j.get("context_snippet", ""),
+                ", ".join(j.get("sources") or []),
+            )
+            for j in js_secrets
+        ],
+        badge_cols=(0, 1, 5),
+        mono_cols=(3, 6, 7),
+        empty_msg="No exposed API keys or secrets detected in scanned JS files.",
     )
 
     ep_stats_table = _html_table(
@@ -846,6 +912,7 @@ h3 {{ margin: 18px 0 10px; font-size: 15px; color: #cbd5e1; }}
     <a href="#sec-subdomains">Domains &amp; Subdomains</a>
     <a href="#sec-takeover">Takeover Checks</a>
     <a href="#sec-sensitive">Sensitive URLs</a>
+    <a href="#sec-js-secrets">JS Secrets &amp; Keys</a>
     <a href="#sec-endpoints">Endpoints</a>
   </nav>
 
@@ -853,6 +920,8 @@ h3 {{ margin: 18px 0 10px; font-size: 15px; color: #cbd5e1; }}
 
   <section id="sec-preflight" class="section accent-blue">
     <div class="section-hdr"><h2>1. Preflight, Discovery Sources &amp; Diagnostics</h2></div>
+    <h3>External Tool Inventory (Available &amp; Missing)</h3>
+    {tool_inv_table}
     <h3>API Credential Preflight</h3>
     {pf_table}
     <h3>Source Counts</h3>
@@ -888,20 +957,25 @@ h3 {{ margin: 18px 0 10px; font-size: 15px; color: #cbd5e1; }}
     {sens_table}
   </section>
 
+  <section id="sec-js-secrets" class="section accent-rose">
+    <div class="section-hdr"><h2>5. JavaScript Secrets &amp; Exposed Keys ({len(js_secrets)})</h2></div>
+    {js_secrets_table}
+  </section>
+
   <section id="sec-endpoints" class="section accent-cyan">
-    <div class="section-hdr"><h2>5. Endpoint Discovery &amp; Classification</h2></div>
+    <div class="section-hdr"><h2>6. Endpoint Discovery &amp; Classification</h2></div>
     <input class="filter-box" type="search" placeholder="Filter endpoint tables..." oninput="filterSection(this, 'sec-endpoints')">
-    <h3>5.1 Aggregation Summary</h3>
+    <h3>6.1 Aggregation Summary</h3>
     {ep_stats_table}
-    <h3>5.2 Live / Probed Endpoint Statuses (--alive) ({len(alive_rows)})</h3>
+    <h3>6.2 Live / Probed Endpoint Statuses (--alive) ({len(alive_rows)})</h3>
     {alive_table}
-    <h3>5.3 JavaScript Assets ({len(js_rows)})</h3>
+    <h3>6.3 JavaScript Assets ({len(js_rows)})</h3>
     {js_table}
-    <h3>5.4 Detailed Endpoints ({len(ep_rows)})</h3>
+    <h3>6.4 Detailed Endpoints ({len(ep_rows)})</h3>
     {endpoints_table}
-    <h3>5.5 Company-Candidate Endpoints ({len(company_eps)})</h3>
+    <h3>6.5 Company-Candidate Endpoints ({len(company_eps)})</h3>
     {company_ep_table}
-    <h3>5.6 Out-of-Scope Excluded URLs ({len(excluded_eps)})</h3>
+    <h3>6.6 Out-of-Scope Excluded URLs ({len(excluded_eps)})</h3>
     {excluded_table}
   </section>
 
@@ -1056,7 +1130,11 @@ def build_docx_bytes(report_data: Dict[str, Any]) -> bytes:
     domain_hosts = ctx["domain_hosts"]
     takeover = ctx["takeover"]
     preflight = ctx["preflight"]
+    tool_inv = ctx["tool_inventory"]
+    avail_tools = tool_inv.get("available") or []
+    missing_tools = tool_inv.get("missing") or []
     sens_findings = ctx["sens_findings"]
+    js_secrets = ctx["js_secrets"]
     alive_rows = ctx["alive_rows"]
     js_rows = ctx["js_rows"]
     company_eps = ctx["company_eps"]
@@ -1105,6 +1183,8 @@ def build_docx_bytes(report_data: Dict[str, Any]) -> bytes:
                 ("Potential Wildcards", summary.get("potential_wildcard", 0), "Out-of-Scope Excluded", len(excluded_eps)),
                 ("Rejected Candidates", summary.get("rejected_candidates", 0), "Takeover Indicators", len(takeover)),
                 ("Probed Hosts", len(domain_hosts), "Sensitive URL Findings", len(sens_findings)),
+                ("Available External Tools", len(avail_tools), "JS Secrets / Keys Found", len(js_secrets)),
+                ("Missing External Tools", len(missing_tools), "Mode", mode),
             ],
             col_widths_dxa=(4600, 3080, 4600, 3080),
             tone_cols=(1, 3),
@@ -1113,6 +1193,17 @@ def build_docx_bytes(report_data: Dict[str, Any]) -> bytes:
 
     # Segment 1: Preflight & Sources
     parts.append(_docx_section_header("1. Preflight, Discovery Sources & Diagnostics", "#2563EB"))
+    parts.append(_docx_sub_header(f"1.0 External Tool Inventory (Available: {len(avail_tools)}, Missing: {len(missing_tools)})"))
+    parts.append(
+        _docx_table(
+            ["External Tool", "Status"],
+            [(t, "Available") for t in avail_tools] + [(t, "Missing") for t in missing_tools],
+            col_widths_dxa=(7680, 7680),
+            tone_cols=(1,),
+            mono_cols=(0,),
+            empty_msg="Tool inventory not recorded.",
+        )
+    )
     parts.append(_docx_sub_header("1.1 API Credential Preflight"))
     parts.append(
         _docx_table(
@@ -1292,9 +1383,33 @@ def build_docx_bytes(report_data: Dict[str, Any]) -> bytes:
         )
     )
 
-    # Segment 5: Endpoints
-    parts.append(_docx_section_header("5. Endpoint Discovery & Classification", "#7C3AED"))
-    parts.append(_docx_sub_header("5.1 Aggregation Summary"))
+    # Segment 5: JavaScript Secrets & Keys
+    parts.append(_docx_section_header(f"5. JavaScript Secrets & Exposed Keys ({len(js_secrets)})", "#BE123C"))
+    parts.append(
+        _docx_table(
+            ["Severity", "Conf.", "Secret Type", "Masked Value", "Line", "JS URL", "Context Snippet"],
+            [
+                (
+                    j.get("severity", ""),
+                    j.get("confidence", ""),
+                    j.get("secret_type", ""),
+                    j.get("masked_value", ""),
+                    j.get("line_number", ""),
+                    j.get("url", ""),
+                    j.get("context_snippet", ""),
+                )
+                for j in js_secrets
+            ],
+            col_widths_dxa=(1200, 1000, 2600, 2100, 800, 3860, 3800),
+            tone_cols=(0, 1),
+            mono_cols=(3, 5, 6),
+            empty_msg="No exposed API keys or secrets detected in scanned JS files.",
+        )
+    )
+
+    # Segment 6: Endpoints
+    parts.append(_docx_section_header("6. Endpoint Discovery & Classification", "#7C3AED"))
+    parts.append(_docx_sub_header("6.1 Aggregation Summary"))
     parts.append(
         _docx_table(
             ["Aggregation Metric", "Count"],
@@ -1302,7 +1417,7 @@ def build_docx_bytes(report_data: Dict[str, Any]) -> bytes:
             col_widths_dxa=(8000, 7360),
         )
     )
-    parts.append(_docx_sub_header(f"5.2 Live / Probed Endpoint Statuses (--alive) ({len(alive_rows)})"))
+    parts.append(_docx_sub_header(f"6.2 Live / Probed Endpoint Statuses (--alive) ({len(alive_rows)})"))
     parts.append(
         _docx_table(
             ["Status", "Probe State", "URL", "Error"],
@@ -1312,7 +1427,7 @@ def build_docx_bytes(report_data: Dict[str, Any]) -> bytes:
             mono_cols=(2,),
         )
     )
-    parts.append(_docx_sub_header(f"5.3 JavaScript Assets ({len(js_rows)})"))
+    parts.append(_docx_sub_header(f"6.3 JavaScript Assets ({len(js_rows)})"))
     parts.append(
         _docx_table(
             ["HTTP", "JavaScript URL", "Sources"],
@@ -1325,10 +1440,10 @@ def build_docx_bytes(report_data: Dict[str, Any]) -> bytes:
             mono_cols=(1,),
         )
     )
-    parts.append(_docx_sub_header(f"5.4 Company-Candidate Endpoints ({len(company_eps)})"))
+    parts.append(_docx_sub_header(f"6.4 Company-Candidate Endpoints ({len(company_eps)})"))
     parts.append(_docx_table(["Company-Candidate Endpoint URL"], [(u,) for u in company_eps], col_widths_dxa=(15360,), mono_cols=(0,)))
 
-    parts.append(_docx_sub_header(f"5.5 Out-of-Scope Excluded URLs ({len(excluded_eps)})"))
+    parts.append(_docx_sub_header(f"6.5 Out-of-Scope Excluded URLs ({len(excluded_eps)})"))
     parts.append(_docx_table(["Excluded URL"], [(u,) for u in excluded_eps[:2500]], col_widths_dxa=(15360,), mono_cols=(0,)))
 
     ep_table_cap = 3000
@@ -1344,7 +1459,7 @@ def build_docx_bytes(report_data: Dict[str, Any]) -> bytes:
     ]
     if not ep_rows and in_scope_eps:
         ep_rows = [(u, "in_scope", "-", "-", "-") for u in in_scope_eps[:ep_table_cap]]
-    parts.append(_docx_sub_header(f"5.6 Endpoint Details ({len(detailed_eps or in_scope_eps)} total; full in-scope list also in all_endpoints.txt)"))
+    parts.append(_docx_sub_header(f"6.6 Endpoint Details ({len(detailed_eps or in_scope_eps)} total; full in-scope list also in all_endpoints.txt)"))
     parts.append(
         _docx_table(
             ["Endpoint URL", "Scope", "HTTP", "First Seen", "Sources"],
@@ -1678,7 +1793,11 @@ def build_pdf_bytes(report_data: Dict[str, Any]) -> bytes:
     domain_hosts = ctx["domain_hosts"]
     takeover = ctx["takeover"]
     preflight = ctx["preflight"]
+    tool_inv = ctx["tool_inventory"]
+    avail_tools = tool_inv.get("available") or []
+    missing_tools = tool_inv.get("missing") or []
     sens_findings = ctx["sens_findings"]
+    js_secrets = ctx["js_secrets"]
     alive_rows = ctx["alive_rows"]
     js_rows = ctx["js_rows"]
     company_eps = ctx["company_eps"]
@@ -1704,11 +1823,21 @@ def build_pdf_bytes(report_data: Dict[str, Any]) -> bytes:
         ("Probed Hosts", len(domain_hosts), _SECTION_COLORS["blue"][1]),
         ("Takeovers", len(takeover), _SECTION_COLORS["rose"][1] if takeover else _SECTION_COLORS["emerald"][1]),
         ("Sensitive", len(sens_findings), _SECTION_COLORS["amber"][1]),
+        ("JS Secrets", len(js_secrets), _SECTION_COLORS["rose"][1] if js_secrets else _SECTION_COLORS["emerald"][1]),
         ("Endpoints", summary.get("in_scope_endpoints", 0), _SECTION_COLORS["cyan"][1]),
     ])
 
     # Segment 1: Preflight & Sources
     pdf.draw_section_banner("1. Preflight, Discovery Sources & Diagnostics", _SECTION_COLORS["blue"][1])
+    pdf.draw_sub_heading(f"1.0 External Tool Inventory (Available: {len(avail_tools)}, Missing: {len(missing_tools)})")
+    pdf.draw_table(
+        ["External Tool", "Status"],
+        [(t, "Available") for t in avail_tools] + [(t, "Missing") for t in missing_tools],
+        col_widths=(389.0, 389.0),
+        tone_cols=(1,),
+        mono_cols=(0,),
+        empty_msg="Tool inventory not recorded.",
+    )
     pdf.draw_sub_heading("1.1 API Credential Preflight")
     pdf.draw_table(
         ["Service", "Env Var", "Masked Key", "Status", "Enabled", "Detail"],
@@ -1868,15 +1997,37 @@ def build_pdf_bytes(report_data: Dict[str, Any]) -> bytes:
         empty_msg="No sensitive URLs identified.",
     )
 
-    # Segment 5: Endpoints
-    pdf.draw_section_banner("5. Endpoint Discovery & Classification", _SECTION_COLORS["violet"][1])
-    pdf.draw_sub_heading("5.1 Aggregation Summary")
+    # Segment 5: JavaScript Secrets & Keys
+    pdf.draw_section_banner(f"5. JavaScript Secrets & Exposed Keys ({len(js_secrets)})", _SECTION_COLORS["rose"][1])
+    pdf.draw_table(
+        ["Severity", "Conf.", "Secret Type", "Masked Value", "Line", "JS URL", "Context Snippet"],
+        [
+            (
+                j.get("severity", ""),
+                j.get("confidence", ""),
+                j.get("secret_type", ""),
+                j.get("masked_value", ""),
+                j.get("line_number", ""),
+                j.get("url", ""),
+                j.get("context_snippet", ""),
+            )
+            for j in js_secrets
+        ],
+        col_widths=(56.0, 48.0, 125.0, 105.0, 36.0, 208.0, 200.0),
+        tone_cols=(0, 1),
+        mono_cols=(3, 5, 6),
+        empty_msg="No exposed API keys or secrets detected in scanned JS files.",
+    )
+
+    # Segment 6: Endpoints
+    pdf.draw_section_banner("6. Endpoint Discovery & Classification", _SECTION_COLORS["violet"][1])
+    pdf.draw_sub_heading("6.1 Aggregation Summary")
     pdf.draw_table(
         ["Aggregation Metric", "Count"],
         [(k.replace("_", " ").title(), v) for k, v in ep_stats.items()],
         col_widths=(400.0, 378.0),
     )
-    pdf.draw_sub_heading(f"5.2 Live / Probed Endpoint Statuses (--alive) ({len(alive_rows)})")
+    pdf.draw_sub_heading(f"6.2 Live / Probed Endpoint Statuses (--alive) ({len(alive_rows)})")
     pdf.draw_table(
         ["Status", "Probe State", "URL", "Error"],
         [(r.get("status_label", ""), r.get("probe_status", ""), r.get("url", ""), r.get("error", "")) for r in alive_rows],
@@ -1884,7 +2035,7 @@ def build_pdf_bytes(report_data: Dict[str, Any]) -> bytes:
         tone_cols=(0, 1),
         mono_cols=(2,),
     )
-    pdf.draw_sub_heading(f"5.3 JavaScript Assets ({len(js_rows)})")
+    pdf.draw_sub_heading(f"6.3 JavaScript Assets ({len(js_rows)})")
     pdf.draw_table(
         ["HTTP", "JavaScript URL", "Sources"],
         [
@@ -1895,9 +2046,9 @@ def build_pdf_bytes(report_data: Dict[str, Any]) -> bytes:
         tone_cols=(0,),
         mono_cols=(1,),
     )
-    pdf.draw_sub_heading(f"5.4 Company-Candidate Endpoints ({len(company_eps)})")
+    pdf.draw_sub_heading(f"6.4 Company-Candidate Endpoints ({len(company_eps)})")
     pdf.draw_table(["Company-Candidate Endpoint URL"], [(u,) for u in company_eps], col_widths=(778.0,), mono_cols=(0,))
-    pdf.draw_sub_heading(f"5.5 Out-of-Scope Excluded URLs ({len(excluded_eps)})")
+    pdf.draw_sub_heading(f"6.5 Out-of-Scope Excluded URLs ({len(excluded_eps)})")
     pdf.draw_table(["Excluded URL"], [(u,) for u in excluded_eps[:2500]], col_widths=(778.0,), mono_cols=(0,))
 
     pdf_ep_cap = 2500
@@ -1913,7 +2064,7 @@ def build_pdf_bytes(report_data: Dict[str, Any]) -> bytes:
     ]
     if not ep_rows and in_scope_eps:
         ep_rows = [(u, "in_scope", "-", "-", "-") for u in in_scope_eps[:pdf_ep_cap]]
-    pdf.draw_sub_heading(f"5.6 Endpoint Details ({len(detailed_eps or in_scope_eps)} total; full in-scope URLs also in all_endpoints.txt)")
+    pdf.draw_sub_heading(f"6.6 Endpoint Details ({len(detailed_eps or in_scope_eps)} total; full in-scope URLs also in all_endpoints.txt)")
     pdf.draw_table(
         ["Endpoint URL", "Scope", "HTTP", "First Seen", "Sources"],
         ep_rows,

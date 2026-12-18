@@ -311,3 +311,35 @@ class ApiPreflightResult:
             "enabled_for_scan": self.enabled_for_scan,
         }
 
+
+@dataclass
+class JsSecretFinding:
+    """Credential or key indicator discovered inside an in-scope JavaScript file (strictly masked)."""
+
+    url: str
+    secret_type: str
+    severity: str  # "critical", "high", "medium", "low"
+    confidence: str  # "high", "medium", "low"
+    masked_value: str
+    line_number: int = 1
+    context_snippet: str = ""
+    entropy: float = 0.0
+    http_status: Optional[int] = None
+    sources: List[str] = field(default_factory=list)
+    note: str = "Value masked for safety; verify authorization and rotate/revoke exposed credentials."
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "url": self.url,
+            "secret_type": self.secret_type,
+            "severity": self.severity,
+            "confidence": self.confidence,
+            "masked_value": self.masked_value,
+            "line_number": self.line_number,
+            "context_snippet": self.context_snippet,
+            "entropy": self.entropy,
+            "http_status": self.http_status,
+            "sources": list(self.sources),
+            "note": self.note,
+        }
+

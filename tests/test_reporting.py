@@ -230,7 +230,8 @@ def test_html_report_is_colourful_escaped_and_segmented():
         "2. Domains &amp; Subdomains (Segmented)",
         "3. Subdomain Takeover Indicators",
         "4. Context-Aware Sensitive URL Findings",
-        "5. Endpoint Discovery &amp; Classification",
+        "5. JavaScript Secrets &amp; Exposed Keys",
+        "6. Endpoint Discovery &amp; Classification",
     ):
         assert heading in html_out
 

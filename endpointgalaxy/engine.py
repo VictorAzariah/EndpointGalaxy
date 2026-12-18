@@ -50,12 +50,14 @@ from .endpoints import (
 from .models import (
     DnsStatus,
     DomainRecord,
+    JsSecretFinding,
     RejectedCandidate,
     ScopeType,
     SensitiveFinding,
     TakeoverFinding,
     ValidationCategory,
 )
+from .js_secrets import scan_js_secrets
 from .preflight import print_preflight_summary, run_preflight
 from .reporting import print_segmented_cli_report, write_all_reports
 from .takeover import scan_takeover_candidates
@@ -587,16 +589,29 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
             if disabled_msgs:
                 logger.warn(f"[!] Disabled invalid/rejected integrations for this scan: {', '.join(disabled_msgs)}")
 
-    if not getattr(args, "no_external_tools", False) and not getattr(args, "quiet", False):
-        available_tools = []
-        for spec in TOOL_SPECS:
-            from .utils import find_executable
-            if find_executable(spec.executables):
-                available_tools.append(spec.name)
-        if available_tools:
-            logger.info(f"[+] External tools available: {', '.join(available_tools)}", COLORS.Fore.CYAN)
+    available_tools: List[str] = []
+    missing_tools: List[str] = []
+    from .utils import find_executable
+    for spec in TOOL_SPECS:
+        if find_executable(spec.executables):
+            available_tools.append(spec.name)
         else:
-            logger.warn("[!] No external recon binaries detected in PATH/managed tools dir; using built-in Python sources.")
+            missing_tools.append(spec.name)
+
+    if not getattr(args, "quiet", False):
+        if available_tools:
+            logger.info(
+                f"[+] External tools available ({len(available_tools)}): {', '.join(available_tools)}",
+                COLORS.Fore.CYAN,
+            )
+        else:
+            logger.warn("[!] External tools available (0): none detected in PATH or managed tools dir.")
+        if missing_tools:
+            logger.warn(f"[!] External tools missing   ({len(missing_tools)}): {', '.join(missing_tools)}")
+        if getattr(args, "no_external_tools", False):
+            logger.warn("[*] External CLI execution disabled (--no-external-tools); using built-in Python sources.")
+        elif missing_tools:
+            logger.info("    Tip: run '--check-tools' or '--update-tools' to audit/install optional tools.", COLORS.Fore.WHITE)
 
     active_keys = [k for k, v in api_keys.items() if v]
     if active_keys:
@@ -668,6 +683,7 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
     excluded_endpoints: List[str] = []
     sensitive_out: List[str] = []
     sensitive_findings: List[SensitiveFinding] = []
+    js_secret_findings: List[JsSecretFinding] = []
     alive_lines: List[str] = []
     alive_detailed_rows: List[Dict[str, Any]] = []
     domain_hosts_rows: List[Dict[str, Any]] = []
@@ -882,6 +898,21 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
 
         endpoint_stats = aggregator.build_summary_stats(sensitive_findings)
 
+        # Read discovered in-scope .js files to identify exposed keys/secrets (strictly masked)
+        if (
+            not getattr(args, "no_js_secrets", False)
+            and not getattr(args, "no_http_probe", False)
+            and not getattr(args, "offline", False)
+        ):
+            js_secret_findings = scan_js_secrets(
+                list(aggregator.records.values()),
+                max_files=int(getattr(args, "js_max_files", 100) or 100),
+                threads=args.threads,
+                timeout=min(float(args.timeout), 10.0),
+                quiet=getattr(args, "quiet", False),
+                logger=logger,
+            )
+
     # Ensure confidences are finalized across all collected domain records
     sorted_records = sorted(collector.records.values(), key=lambda x: x.domain)
     for rec in sorted_records:
@@ -920,8 +951,15 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
             "company_candidate_endpoints": len(company_endpoints),
             "excluded_endpoints": len(excluded_endpoints),
             "sensitive_files": len(sensitive_out),
+            "js_secrets": len(js_secret_findings),
             "takeover_findings": len(takeover_findings),
+            "available_tools": len(available_tools),
+            "missing_tools": len(missing_tools),
             **({"endpoint_stats": endpoint_stats} if endpoint_stats else {}),
+        },
+        "tool_inventory": {
+            "available": available_tools,
+            "missing": missing_tools,
         },
         "source_counts": dict(collector.source_counts),
         "preflight": [p.to_dict() for p in preflight_results],
@@ -943,6 +981,7 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
             "alive": alive_lines,
             "alive_detailed": alive_detailed_rows,
             "javascript_urls": js_rows,
+            "js_secrets": [f.to_dict() for f in js_secret_findings],
             "tool_counts": dict(tool_counts),
             "source_errors": dict(aggregator.source_errors) if aggregator else {},
             "detailed": [r.to_dict() for r in sorted(aggregator.records.values(), key=lambda x: x.url)] if aggregator else [],
