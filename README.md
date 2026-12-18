@@ -14,7 +14,7 @@
 [![Python](https://img.shields.io/badge/Python-3.9%2B-blue?style=flat-square&logo=python)](https://python.org)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-purple?style=flat-square)](https://github.com/VictorAzariah/EndpointGalaxy)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-4.4.0-orange?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-4.5.0-orange?style=flat-square)](CHANGELOG.md)
 
 </div>
 
@@ -53,7 +53,7 @@ It combines **15+ passive intelligence sources**, organization-name discovery, m
 - **Wayback Machine** (`CDX` API with `resumeKey` pagination + `waybackurls`) in **both** individual domain mode and `--company` mode
 - **CommonCrawl** (dynamic latest `cdx-api` indices via `collinfo.json`, pagination, and custom `--cc-index`)
 - **AlienVault OTX** & **URLScan.io** (scope-prioritized)
-- **Crawlers**: `gau` / `getallurls`, `gospider`, `hakrawler` (with tagged/relative JS extraction), `katana`
+- **Crawlers**: built-in PathPlunderer-style `LivePageCrawler` (right-page HTML/JS/CSS/sitemap/open-directory crawling with SPA deduplication & static-junk filtering) + external `gau` / `getallurls`, `gospider`, `hakrawler`, `katana`
 - **403 & error-host resilience**: passive/archive discovery continues cleanly even when live targets return `401`, `403`, `404`, `429`, `5xx`, timeouts, or TLS errors
 - **Non-destructive subdomain takeover checks**: correlates dangling `CNAME` records and provider fingerprints (`potential` to `manually_verified`), suppressing generic 404/NXDOMAIN false positives
 - **Context-aware sensitive URL classification**: structural scoring over path segments, extensions, filenames, and query parameter metadata instead of noisy substring matching
@@ -234,6 +234,9 @@ endpointgalaxy example.com --company "Acme Corp" \
 | `--no-robots` | Skip `robots.txt` and `sitemap.xml` parsing |
 | `--no-wayback` | Skip Wayback Machine CDX API collection |
 | `--no-commoncrawl` | Skip CommonCrawl index collection |
+| `--no-crawl` | Skip built-in PathPlunderer-style live page crawling |
+| `--crawl-depth N` | Max recursive depth for live page crawling (default: `3`) |
+| `--crawl-max-pages N` | Max pages crawled per live host (default: `120`) |
 | `--no-js-secrets` | Skip reading `.js` files for exposed keys/secrets |
 | `--js-max-files N` | Max in-scope `.js` files to scan for secrets (default: `100`) |
 

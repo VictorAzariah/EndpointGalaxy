@@ -57,6 +57,7 @@ from .models import (
     TakeoverFinding,
     ValidationCategory,
 )
+from .crawler import crawl_live_host
 from .js_secrets import scan_js_secrets
 from .preflight import print_preflight_summary, run_preflight
 from .reporting import print_segmented_cli_report, write_all_reports
@@ -790,6 +791,52 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
             except Exception as exc:
                 logger.error(f"    [!] error on {sub}: {exc}")
 
+        # Built-in PathPlunderer-style live page crawling on permissive (< 400) live hosts
+        crawler_js_cache: Dict[str, Tuple[int, str, str]] = {}
+        if (
+            not getattr(args, "no_crawl", False)
+            and not getattr(args, "no_http_probe", False)
+            and not getattr(args, "offline", False)
+        ):
+            crawl_depth = int(getattr(args, "crawl_depth", 3) or 3)
+            crawl_max_pages = int(getattr(args, "crawl_max_pages", 120) or 120)
+            for sub in target_subs:
+                h_code, h_pstatus = host_http_map.get(sub, (None, "not_tested"))
+                if h_code is None or h_code >= 400 or h_pstatus in ("timeout", "tls_error", "connection_error"):
+                    continue
+                if not getattr(args, "quiet", False):
+                    logger.info(
+                        f"[*] Live-crawling right pages on {sub} (depth={crawl_depth}, max_pages={crawl_max_pages})...",
+                        COLORS.Fore.CYAN,
+                    )
+                existing_seeds = [
+                    u for u, rec in aggregator.records.items()
+                    if rec.host == sub and not rec.is_js
+                ][:20]
+                try:
+                    crawl_res = crawl_live_host(
+                        sub,
+                        scope_root=domain,
+                        seed_urls=existing_seeds,
+                        max_depth=crawl_depth,
+                        max_pages=crawl_max_pages,
+                        threads=min(10, max(2, args.threads)),
+                        timeout=min(float(args.timeout), 10.0),
+                        logger=logger,
+                    )
+                    if crawl_res.items:
+                        aggregator.record_source_result(crawl_res)
+                        tool_counts["live_crawler"] += len(crawl_res.items)
+                    meta = crawl_res.metadata if isinstance(crawl_res.metadata, dict) else {}
+                    for cu, ccode in (meta.get("http_statuses") or {}).items():
+                        if cu in aggregator.records:
+                            aggregator.records[cu].http_status = ccode
+                            aggregator.records[cu].probe_status = "tested"
+                    for ju, jdata in (meta.get("fetched_js_bodies") or {}).items():
+                        crawler_js_cache[ju] = jdata
+                except Exception as exc:
+                    logger.debug(f"[LiveCrawler] error crawling {sub}: {exc}")
+
         in_scope_endpoints = aggregator.in_scope_urls()
         company_endpoints = aggregator.company_candidate_urls()
         excluded_endpoints = sorted(aggregator.out_of_scope)
@@ -909,6 +956,7 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
                 max_files=int(getattr(args, "js_max_files", 100) or 100),
                 threads=args.threads,
                 timeout=min(float(args.timeout), 10.0),
+                prefetched_js=crawler_js_cache,
                 quiet=getattr(args, "quiet", False),
                 logger=logger,
             )

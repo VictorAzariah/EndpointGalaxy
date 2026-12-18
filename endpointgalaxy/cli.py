@@ -185,6 +185,9 @@ Environment variables:
     g_ep.add_argument("--no-robots", action="store_true", help="Skip robots.txt and sitemap.xml parsing")
     g_ep.add_argument("--no-wayback", action="store_true", help="Skip Wayback Machine CDX API collection")
     g_ep.add_argument("--no-commoncrawl", action="store_true", help="Skip CommonCrawl index collection")
+    g_ep.add_argument("--no-crawl", action="store_true", help="Skip built-in PathPlunderer-style live page crawling")
+    g_ep.add_argument("--crawl-depth", type=int, default=3, metavar="N", help="Max recursive depth for live page crawling (default: 3)")
+    g_ep.add_argument("--crawl-max-pages", type=int, default=120, metavar="N", help="Max pages crawled per live host (default: 120)")
     g_ep.add_argument("--no-js-secrets", action="store_true", help="Skip reading .js files for exposed keys/secrets")
     g_ep.add_argument("--js-max-files", type=int, default=100, metavar="N", help="Max in-scope .js files to scan for secrets (default: 100)")
 
@@ -322,6 +325,10 @@ def _validate_numeric_args(parser: argparse.ArgumentParser, args: argparse.Names
         parser.error("--urlscan-limit must be >= 0")
     if getattr(args, "js_max_files", 100) < 1:
         parser.error("--js-max-files must be >= 1")
+    if getattr(args, "crawl_depth", 3) < 1:
+        parser.error("--crawl-depth must be >= 1")
+    if getattr(args, "crawl_max_pages", 120) < 1:
+        parser.error("--crawl-max-pages must be >= 1")
 
 
 def _check_runtime_scan_dependencies() -> List[str]:

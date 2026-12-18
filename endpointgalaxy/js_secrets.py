@@ -361,12 +361,14 @@ def scan_js_secrets(
     threads: int = 10,
     timeout: float = 10.0,
     fetch_js_fn: Optional[Callable[[str, float], Tuple[Optional[int], str, str]]] = None,
+    prefetched_js: Optional[Dict[str, Tuple[int, str, str]]] = None,
     quiet: bool = False,
     logger: Optional[DiagnosticLogger] = None,
 ) -> List[JsSecretFinding]:
     """
     Fetch eligible discovered `.js` files concurrently and analyze them for exposed
-    credentials/keys. Never exposes raw secret values and skips non-JS/HTML error pages.
+    credentials/keys. Reuses any JS bodies already cached by live crawling.
+    Never exposes raw secret values and skips non-JS/HTML error pages.
     """
     candidates = [
         r for r in records
@@ -387,11 +389,15 @@ def scan_js_secrets(
         print(COLORS.Fore.CYAN + f"[*] Scanning {len(candidates)} JavaScript file(s) for exposed keys & secrets...")
 
     fetcher = fetch_js_fn or _default_fetch_js
+    cached = prefetched_js or {}
     all_findings: List[JsSecretFinding] = []
     workers = min(max(1, threads), max(1, len(candidates)), 10)
 
     def _scan_one(rec: EndpointRecord) -> List[JsSecretFinding]:
-        status, ctype, body = fetcher(rec.url, timeout)
+        if rec.url in cached:
+            status, ctype, body = cached[rec.url]
+        else:
+            status, ctype, body = fetcher(rec.url, timeout)
         if status is not None and rec.http_status is None:
             rec.http_status = status
             rec.probe_status = "tested"

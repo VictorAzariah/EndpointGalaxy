@@ -4,6 +4,14 @@ All notable changes to EndpointGalaxy (`endpointgalaxy`) are documented in this 
 
 The format follows [Semantic Versioning](https://semver.org/).
 
+## [4.5.0] - 2026-12-18
+
+### Added
+- **Built-in PathPlunderer-style Live Page Crawler (`endpointgalaxy/crawler.py`, `--no-crawl`, `--crawl-depth`, `--crawl-max-pages`)**:
+  - Automatically crawls permissive live target hosts (`HTTP < 400`) recursively across HTML attributes (`href`, `src`, `action`, `data-*`, `srcset`, `<meta refresh>`), CSS `url(...)`, JavaScript endpoint/route literals (`fetch`, `axios`, `$.ajax`, ES imports, root-relative API paths), `robots.txt` / XML sitemaps, and open directory listings (`Index of /`, Apache/Nginx autoindex).
+  - Avoids junk/non-page assets (`.png`, `.css`, `.woff2`, media), smart-skips static asset folders (`images/`, `css/`, `fonts/`, `locale/`), records sensitive file extensions via `HEAD` without downloading HTML/binary bodies, breaks redirect cycles cleanly, collapses redundant identical SPA fallback pages, and respects `401`/`403` access controls without forced browsing.
+  - Passes fetched `.js` response bodies straight into `scan_js_secrets()` via `prefetched_js` cache to eliminate duplicate JS requests.
+
 ## [4.4.0] - 2026-12-18
 
 ### Added

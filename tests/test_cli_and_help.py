@@ -101,6 +101,9 @@ def test_all_cli_options_parse_correctly():
         "--no-robots",
         "--no-wayback",
         "--no-commoncrawl",
+        "--no-crawl",
+        "--crawl-depth", "4",
+        "--crawl-max-pages", "250",
         "--no-js-secrets",
         "--js-max-files", "42",
         "--alive",
@@ -144,6 +147,9 @@ def test_all_cli_options_parse_correctly():
     assert args.no_asn is True
     assert args.no_takeover is True
     assert args.cc_index == "CC-MAIN-2026-47"
+    assert args.no_crawl is True
+    assert args.crawl_depth == 4
+    assert args.crawl_max_pages == 250
     assert args.no_js_secrets is True
     assert args.js_max_files == 42
     assert args.dnsx_verify is True
@@ -173,6 +179,8 @@ def test_all_cli_options_parse_correctly():
     ["example.com", "--timeout", "0"],
     ["example.com", "--dns-timeout", "-1"],
     ["example.com", "--js-max-files", "0"],
+    ["example.com", "--crawl-depth", "0"],
+    ["example.com", "--crawl-max-pages", "0"],
 ])
 def test_invalid_cli_arguments_fail_cleanly(bad_argv):
     with pytest.raises(SystemExit) as exc:
