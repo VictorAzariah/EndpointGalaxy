@@ -4,6 +4,13 @@ All notable changes to EndpointGalaxy (`endpointgalaxy`) are documented in this 
 
 The format follows [Semantic Versioning](https://semver.org/).
 
+## [4.10.0] - 2026-12-22
+
+### Added
+- **Top "Potentially Vulnerable or Interesting" Priority Section (`reporting.py`, `engine.py`)**:
+  - Added `build_juicy_highlights()` to aggregate, deduplicate, and priority-rank (`Critical` → `High` → `Medium` → `Low` → `Info`) high-signal findings from every scan module: subdomain takeovers, masked JS/file/GitHub/dir-scan secrets, passive CVEs, risk-ranked Nmap open ports, context-aware sensitive URLs, WHOIS/DNS/MX risks, TLS/HTTP/email/well-known posture issues, cloud storage bucket references, leaked file paths, notable dir-scan hits, and high-value subdomain patterns.
+  - Placed right at the **top** of every report format (immediately below Executive Summary / KPIs and above Segment 1): CLI, `report.html` (with jump-nav link, KPI card, and live search filter), `report.docx` (`15360` dxa widths), `report.pdf` (`778.0` pt widths), and `report.json` (`potentially_vulnerable_or_interesting` + `summary.highlights_count`).
+
 ## [4.9.0] - 2026-12-22
 
 ### Added

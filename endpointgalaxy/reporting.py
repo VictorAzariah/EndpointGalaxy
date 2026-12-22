@@ -90,6 +90,174 @@ def _trunc(text: Any, limit: int = 80) -> str:
     return s[: max(1, limit - 3)] + "..."
 
 
+_PRIORITY_RANK: Dict[str, int] = {
+    "critical": 0,
+    "high": 1,
+    "medium": 2,
+    "low": 3,
+    "info": 4,
+}
+
+_HIGH_RISK_PORTS = {
+    21, 22, 23, 445, 1433, 1521, 2375, 2376, 3306, 3389,
+    5432, 5900, 5985, 5986, 6379, 9200, 27017,
+}
+_MED_RISK_PORTS = {3000, 5000, 8000, 8080, 8443, 8888, 9000, 9090, 9443}
+
+
+def _norm_priority(raw: Any, default: str = "Info") -> str:
+    txt = str(raw or "").strip().lower()
+    if any(k in txt for k in ("critical", "manually_verified")):
+        return "Critical"
+    if "high" in txt:
+        return "High"
+    if "med" in txt or txt == "potential":
+        return "Medium"
+    if "low" in txt:
+        return "Low"
+    if "info" in txt:
+        return default
+    return default
+
+
+def build_juicy_highlights(report_data: Dict[str, Any]) -> List[Dict[str, str]]:
+    """
+    Build a prioritized list of 'Potentially Vulnerable or Interesting' findings
+    from all report segments (strictly masked values only — never raw secrets).
+    """
+    ctx = _unpack_report(report_data)
+    items: List[Dict[str, str]] = []
+    seen: set[Tuple[str, str, str]] = set()
+
+    def _add(priority: str, category: str, target: Any, finding: Any, section: str) -> None:
+        t_s = _XML_INVALID_RE.sub("", str(target or "-")).strip() or "-"
+        f_s = _XML_INVALID_RE.sub("", str(finding or "-")).strip() or "-"
+        key = (category, t_s.lower(), f_s[:100].lower())
+        if key in seen:
+            return
+        seen.add(key)
+        items.append({
+            "priority": priority,
+            "category": category,
+            "target": t_s,
+            "finding": f_s,
+            "section": section,
+        })
+
+    # 1. Subdomain takeover indicators
+    for t in ctx["takeover"]:
+        prio = _norm_priority(t.get("confidence"), default="Medium")
+        cname = t.get("cname_target") or ""
+        provider = t.get("provider") or "unknown provider"
+        reason = t.get("reason") or "Dangling CNAME / provider indicator"
+        extra = f" -> {cname}" if cname else ""
+        http_s = f" (HTTP {t['http_status']})" if t.get("http_status") is not None else ""
+        _add(prio, "Subdomain Takeover", t.get("subdomain", ""), f"[{provider}{extra}]{http_s} {reason}", "Seg 3 · Takeover")
+
+    # 2. JS / Multi-file secrets (masked only)
+    for j in ctx["js_secrets"]:
+        prio = _norm_priority(j.get("severity"), default="High")
+        masked = j.get("masked_value") or "***"
+        line = j.get("line_number")
+        loc = f"{j.get('url', '')}:{line}" if line else str(j.get("url", ""))
+        _add(prio, "Exposed Secret / Key", loc, f"{j.get('secret_type', 'Secret')} ({masked})", "Seg 5 · Secrets")
+
+    # 3. GitHub repo secrets (masked only)
+    recon = ctx["recon"]
+    gh = recon.get("github_recon") or {}
+    for sf in gh.get("secret_findings") or []:
+        prio = "Critical" if sf.get("verified") else "High"
+        masked = sf.get("masked_value") or "***"
+        repo = sf.get("repository") or ""
+        fpath = sf.get("file") or ""
+        tgt = f"{repo}/{fpath}" if fpath else repo
+        _add(prio, "GitHub Secret", tgt, f"{sf.get('tool', 'gh')} {sf.get('secret_type', 'Secret')} ({masked})", "Seg 7 · GitHub")
+
+    # 4. PathPlunderer dir-scan masked secrets
+    dir_scan = ctx["dir_scan"]
+    for ds_sec in dir_scan.get("secrets_masked") or []:
+        _add("High", "Dir-Scan Secret", ds_sec.get("url", ""), f"{ds_sec.get('type', 'Secret')} ({ds_sec.get('masked_value') or '***'})", "Seg 10 · Dir Scan")
+
+    # 5. Passive CVEs from Reverse IP / Shodan / Censys
+    for rev in recon.get("reverse_ip") or []:
+        cves = rev.get("cves") or []
+        if cves:
+            _add("High", "Passive CVE", rev.get("ip", ""), f"Known CVEs: {', '.join(cves[:6])}", "Seg 8 · Reverse IP")
+    for cs in recon.get("shodan_censys_services") or []:
+        cves = cs.get("cves") or []
+        if cves:
+            _add("High", "Passive CVE", cs.get("ip", ""), f"{cs.get('provider', 'Shodan/Censys')} CVEs: {', '.join(cves[:6])}", "Seg 8 · Services")
+
+    # 6. Active Nmap open ports (prioritized by service risk)
+    low_port_added = 0
+    for sc in (recon.get("port_scan") or {}).get("scans") or []:
+        ip = sc.get("ip", "")
+        for op in sc.get("open_ports") or []:
+            if op.get("state") != "open":
+                continue
+            port_num = int(op.get("port") or 0)
+            proto = op.get("protocol", "tcp")
+            svc = op.get("service") or "unknown"
+            ver = f" {op.get('version')}" if op.get("version") else ""
+            if port_num in _HIGH_RISK_PORTS:
+                prio = "High"
+            elif port_num in _MED_RISK_PORTS:
+                prio = "Medium"
+            else:
+                if low_port_added >= 15:
+                    continue
+                low_port_added += 1
+                prio = "Low"
+            _add(prio, "Open Port (Nmap)", f"{ip}:{port_num}/{proto}", f"open {svc}{ver}".strip(), "Seg 8 · Nmap")
+
+    # 7. Context-aware sensitive URLs
+    for s in ctx["sens_findings"]:
+        prio = _norm_priority(s.get("confidence"), default="Low")
+        http_s = f" [HTTP {s['http_status']}]" if s.get("http_status") is not None else ""
+        score = s.get("score")
+        score_s = f" (score {score})" if score is not None else ""
+        _add(prio, "Sensitive URL", s.get("url", ""), f"{s.get('category', '')}{score_s}{http_s}: {s.get('reason', '')}", "Seg 4 · Sensitive")
+
+    # 8. WHOIS & DNS/MX risks
+    for v in (recon.get("whois") or {}).get("vulnerabilities") or []:
+        _add(_norm_priority(v.get("severity"), "Medium"), "WHOIS Risk", ctx["target"], f"{v.get('check', '')}: {v.get('detail', '')}", "Seg 7 · WHOIS")
+    for v in (recon.get("dns_mx_audit") or {}).get("vulnerabilities") or []:
+        _add(_norm_priority(v.get("severity"), "Medium"), "DNS / MX Risk", ctx["target"], f"{v.get('check', '')}: {v.get('detail', '')}", "Seg 7 · DNS/MX")
+
+    # 9. Extended passive red-team issues & buckets
+    ext = recon.get("extended_passive") or {}
+    for issue in (ext.get("tls_audit") or {}).get("issues") or []:
+        _add(_norm_priority(issue.get("severity"), "Medium"), "TLS / SSL Issue", issue.get("host") or ctx["target"], f"{issue.get('check', '')}: {issue.get('detail', '')}", "Seg 9 · TLS")
+    for issue in (ext.get("http_security") or {}).get("issues") or []:
+        _add(_norm_priority(issue.get("severity"), "Medium"), "HTTP Security", issue.get("host") or ctx["target"], f"{issue.get('check', '')}: {issue.get('detail', '')}", "Seg 9 · HTTP Sec")
+    for issue in (ext.get("email_auth_extended") or {}).get("issues") or []:
+        _add(_norm_priority(issue.get("severity"), "Medium"), "Email Auth Risk", ctx["target"], f"{issue.get('check', '')}: {issue.get('detail', '')}", "Seg 9 · Email Auth")
+    for issue in (ext.get("well_known") or {}).get("issues") or []:
+        _add(_norm_priority(issue.get("severity"), "Medium"), "Well-Known Policy", ctx["target"], f"{issue.get('check', '')}: {issue.get('detail', '')}", "Seg 9 · Well-Known")
+    for b in ((ext.get("cloud_references") or {}).get("cloud_buckets") or [])[:15]:
+        _add("Medium", "Cloud Bucket Ref", b.get("reference", ""), f"{b.get('provider', 'Cloud')} ref found in {b.get('source', '-')}", "Seg 9 · Cloud")
+
+    # 10. Notable leaked file paths & dir-scan hits
+    for p in ctx["file_paths"][:20]:
+        _add("Medium", "Leaked File Path", p.get("source_url", ""), f"{p.get('category', 'path')}: {p.get('file_path', '')}", "Seg 5 · File Paths")
+    ds_hit_count = 0
+    for f in dir_scan.get("findings") or []:
+        st = int(f.get("status") or 0)
+        if st in (200, 401, 403) or f.get("note"):
+            if ds_hit_count >= 15:
+                break
+            ds_hit_count += 1
+            note_s = f" ({f.get('note')})" if f.get("note") else ""
+            _add("Medium" if st in (200, 401) else "Low", "Dir-Scan Hit", f.get("url", ""), f"{f.get('tool', 'dir-scan')} HTTP {st}{note_s}", "Seg 10 · Dir Scan")
+
+    # 11. High-value subdomain naming patterns
+    for h in ((ext.get("osint_pivots") or {}).get("high_value_subdomains") or [])[:15]:
+        _add("Info", "High-Value Host", h.get("subdomain", ""), f"Keywords: {h.get('keywords', '')}", "Seg 9 · OSINT")
+
+    items.sort(key=lambda it: (_PRIORITY_RANK.get(it["priority"].lower(), 9), it["category"], it["target"].lower()))
+    return items
+
+
 def _unpack_report(report_data: Dict[str, Any]) -> Dict[str, Any]:
     """Normalize report payload access across ValidationCategory lowercase and legacy keys."""
     summary = report_data.get("summary") or {}
@@ -459,12 +627,16 @@ def print_segmented_cli_report(
     ds_findings = dir_scan.get("findings") or []
     ds_secrets = dir_scan.get("secrets_masked") or []
     ds_errors = dir_scan.get("errors") or []
+    highlights = report_data.get("potentially_vulnerable_or_interesting")
+    if highlights is None:
+        highlights = build_juicy_highlights(report_data)
 
     _print_cli_section(
         f"SCAN REPORT SUMMARY :: {report_data.get('target', '')}",
         f"mode={report_data.get('mode', '')}",
     )
     kv_rows = [
+        ("Potentially Vulnerable / Interesting", len(highlights)),
         ("Valid & DNS-Resolved Subdomains", summary.get("valid_resolved", 0)),
         ("Unresolved Valid Subdomains", summary.get("valid_unresolved", 0)),
         ("Potential Wildcard Subdomains", summary.get("potential_wildcard", 0)),
@@ -488,6 +660,22 @@ def print_segmented_cli_report(
     if dir_scan.get("enabled") or ds_findings:
         kv_rows.append(("Directory Scan Findings", len(ds_findings)))
     _print_cli_table(["Metric", "Count"], kv_rows, col_widths=(36, 12), empty_msg="")
+
+    max_hl = len(highlights) if verbose else min(len(highlights), 50)
+    _print_cli_section(
+        "POTENTIALLY VULNERABLE OR INTERESTING (TOP FINDINGS)",
+        f"showing {max_hl} of {len(highlights)}",
+    )
+    _print_cli_table(
+        ["Priority", "Category", "Asset / Target", "Finding / Reason", "Section"],
+        [
+            (h.get("priority", ""), h.get("category", ""), h.get("target", ""), h.get("finding", ""), h.get("section", ""))
+            for h in highlights[:max_hl]
+        ],
+        col_widths=(10, 20, 32, 34, 18),
+        tone_cols=(0,),
+        empty_msg="  No high-signal vulnerable or interesting findings flagged.",
+    )
 
     if preflight or src_errors or avail_tools or missing_tools:
         _print_cli_section("PREFLIGHT, TOOL INVENTORY & DIAGNOSTICS")
@@ -969,8 +1157,12 @@ def render_html_report(report_data: Dict[str, Any]) -> str:
     ds_findings = dir_scan.get("findings") or []
     ds_secrets = dir_scan.get("secrets_masked") or []
     ds_errors = dir_scan.get("errors") or []
+    highlights = report_data.get("potentially_vulnerable_or_interesting")
+    if highlights is None:
+        highlights = build_juicy_highlights(report_data)
 
     kpis = [
+        ("Potentially Vulnerable", len(highlights), "kpi-danger" if any(h.get("priority") in ("Critical", "High") for h in highlights) else ("kpi-warn" if highlights else "kpi-good")),
         ("Resolved Subdomains", summary.get("valid_resolved", 0), "kpi-good"),
         ("Unresolved Valid", summary.get("valid_unresolved", 0), "kpi-warn"),
         ("Wildcards", summary.get("potential_wildcard", 0), "kpi-purple"),
@@ -1344,6 +1536,18 @@ def render_html_report(report_data: Dict[str, Any]) -> str:
     {ds_err_tbl}
   </section>"""
 
+    highlights_table = _html_table(
+        ["Priority", "Category", "Asset / Target", "Finding / Reason", "Section"],
+        [
+            (h.get("priority", ""), h.get("category", ""), h.get("target", ""), h.get("finding", ""), h.get("section", ""))
+            for h in highlights
+        ],
+        badge_cols=(0, 1),
+        mono_cols=(2,),
+        empty_msg="No high-signal vulnerable or interesting findings flagged.",
+        table_id="juicy-table",
+    )
+
     company_chip = f'<span class="chip">Company: {html.escape(company)}</span>' if company else ""
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -1463,6 +1667,7 @@ h3 {{ margin: 18px 0 10px; font-size: 15px; color: #cbd5e1; }}
 
   <nav class="nav">
     <a href="#sec-overview">Overview</a>
+    <a href="#sec-juicy">Potentially Vulnerable / Interesting</a>
     <a href="#sec-preflight">Preflight &amp; Sources</a>
     <a href="#sec-subdomains">Domains &amp; Subdomains</a>
     <a href="#sec-takeover">Takeover Checks</a>
@@ -1476,6 +1681,12 @@ h3 {{ margin: 18px 0 10px; font-size: 15px; color: #cbd5e1; }}
   </nav>
 
   <section id="sec-overview" class="kpi-grid">{kpi_html}</section>
+
+  <section id="sec-juicy" class="section accent-rose">
+    <div class="section-hdr"><h2>0. Potentially Vulnerable or Interesting ({len(highlights)})</h2></div>
+    <input class="filter-box" type="search" placeholder="Filter priority findings (takeover, secret, CVE, port, .env)..." oninput="filterSection(this, 'sec-juicy')">
+    {highlights_table}
+  </section>
 
   <section id="sec-preflight" class="section accent-blue">
     <div class="section-hdr"><h2>1. Preflight, Discovery Sources &amp; Diagnostics</h2></div>
@@ -1779,6 +1990,9 @@ def build_docx_bytes(report_data: Dict[str, Any]) -> bytes:
     ds_findings = dir_scan.get("findings") or []
     ds_secrets = dir_scan.get("secrets_masked") or []
     ds_errors = dir_scan.get("errors") or []
+    highlights = report_data.get("potentially_vulnerable_or_interesting")
+    if highlights is None:
+        highlights = build_juicy_highlights(report_data)
 
     parts: List[str] = []
 
@@ -1819,9 +2033,26 @@ def build_docx_bytes(report_data: Dict[str, Any]) -> bytes:
                 ("Probed Hosts", len(domain_hosts), "Sensitive URL Findings", len(sens_findings)),
                 ("Available External Tools", len(avail_tools), "JS Secrets / Keys Found", len(js_secrets)),
                 ("Missing External Tools", len(missing_tools), "Mode", mode),
+                ("Potentially Vulnerable / Interesting", len(highlights), "Critical / High", sum(1 for h in highlights if h.get("priority") in ("Critical", "High"))),
             ],
             col_widths_dxa=(4600, 3080, 4600, 3080),
             tone_cols=(1, 3),
+        )
+    )
+
+    # Segment 0: Potentially Vulnerable or Interesting (prioritized top findings)
+    parts.append(_docx_section_header(f"0. Potentially Vulnerable or Interesting ({len(highlights)})", "#DC2626"))
+    parts.append(
+        _docx_table(
+            ["Priority", "Category", "Asset / Target", "Finding / Reason", "Section"],
+            [
+                (h.get("priority", ""), h.get("category", ""), h.get("target", ""), h.get("finding", ""), h.get("section", ""))
+                for h in highlights[:150]
+            ],
+            col_widths_dxa=(1250, 2200, 3800, 5710, 2400),
+            tone_cols=(0,),
+            mono_cols=(2,),
+            empty_msg="No high-signal vulnerable or interesting findings flagged.",
         )
     )
 
@@ -2566,6 +2797,9 @@ def build_pdf_bytes(report_data: Dict[str, Any]) -> bytes:
     ds_findings = dir_scan.get("findings") or []
     ds_secrets = dir_scan.get("secrets_masked") or []
     ds_errors = dir_scan.get("errors") or []
+    highlights = report_data.get("potentially_vulnerable_or_interesting")
+    if highlights is None:
+        highlights = build_juicy_highlights(report_data)
 
     pdf = _PdfReportBuilder(target)
     sub_meta = f"Target: {target}  |  Mode: {mode}  |  Version: v{__version__}  |  Generated: {generated_at}" + (
@@ -2584,6 +2818,20 @@ def build_pdf_bytes(report_data: Dict[str, Any]) -> bytes:
         ("JS Secrets", len(js_secrets), _SECTION_COLORS["rose"][1] if js_secrets else _SECTION_COLORS["emerald"][1]),
         ("Endpoints", summary.get("in_scope_endpoints", 0), _SECTION_COLORS["cyan"][1]),
     ])
+
+    # Segment 0: Potentially Vulnerable or Interesting (prioritized top findings)
+    pdf.draw_section_banner(f"0. Potentially Vulnerable or Interesting ({len(highlights)})", _SECTION_COLORS["rose"][1])
+    pdf.draw_table(
+        ["Priority", "Category", "Asset / Target", "Finding / Reason", "Section"],
+        [
+            (h.get("priority", ""), h.get("category", ""), h.get("target", ""), h.get("finding", ""), h.get("section", ""))
+            for h in highlights[:120]
+        ],
+        col_widths=(62.0, 112.0, 195.0, 289.0, 120.0),
+        tone_cols=(0,),
+        mono_cols=(2,),
+        empty_msg="No high-signal vulnerable or interesting findings flagged.",
+    )
 
     # Segment 1: Preflight & Sources
     pdf.draw_section_banner("1. Preflight, Discovery Sources & Diagnostics", _SECTION_COLORS["blue"][1])

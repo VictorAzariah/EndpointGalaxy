@@ -73,7 +73,7 @@ from .dir_scan import run_dir_scan
 from .js_secrets import scan_js_secrets, scan_potential_files
 from .preflight import print_preflight_summary, run_preflight
 from .recon import run_comprehensive_recon
-from .reporting import print_segmented_cli_report, write_all_reports
+from .reporting import build_juicy_highlights, print_segmented_cli_report, write_all_reports
 from .takeover import scan_takeover_candidates
 from .tool_health import TOOL_SPECS, check_single_tool
 from .passive_sources import (
@@ -1266,6 +1266,9 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
             "detailed": [r.to_dict() for r in sorted(aggregator.records.values(), key=lambda x: x.url)] if aggregator else [],
         },
     }
+    highlights = build_juicy_highlights(report_payload)
+    report_payload["potentially_vulnerable_or_interesting"] = highlights
+    report_payload["summary"]["highlights_count"] = len(highlights)
 
     # Always write colourful segmented HTML, DOCX, and PDF reports
     saved_paths: Dict[str, Path] = {}

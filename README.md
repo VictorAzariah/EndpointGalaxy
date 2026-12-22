@@ -14,7 +14,7 @@
 [![Python](https://img.shields.io/badge/Python-3.9%2B-blue?style=flat-square&logo=python)](https://python.org)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-purple?style=flat-square)](https://github.com/VictorAzariah/EndpointGalaxy)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-4.9.0-orange?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-4.10.0-orange?style=flat-square)](CHANGELOG.md)
 
 </div>
 
@@ -47,7 +47,7 @@ It combines **15+ passive intelligence sources**, organization-name discovery, m
 - **Noise rejection**: rejects URLs, paths, query strings, IPv4/IPv6 addresses, emails/userinfo, and malformed wildcards before results enter reports.
 - **Wildcard DNS resilience**: probes random cryptographic labels across `A`, `AAAA`, and `CNAME` records (including sub-zones and rotating IPs).
 - **Transparent categories**: cleanly separates valid DNS-resolved domains, unresolved valid domains, potential wildcards, and rejected candidates.
-- **Machine-readable & colourful document output**: optional `--json` (`report.json`) plus segmented colourful CLI tables and `report.html`, `report.docx`, and `report.pdf` reports with source attribution, DNS status, wildcard flags, `first_seen` timestamps, HTTP status, JS secrets, and confidence classification.
+- **Machine-readable & colourful document output**: optional `--json` (`report.json`) plus segmented colourful CLI tables and `report.html`, `report.docx`, and `report.pdf` reports led by a prioritized **"0. Potentially Vulnerable or Interesting"** section (`Critical` → `Info`) aggregating takeovers, masked secrets, passive CVEs, risky open ports, sensitive URLs, posture risks, cloud buckets, leaked paths, and high-value hosts first
 
 ### Endpoint Collection, Takeover Checks & Probing
 - **Wayback Machine** (`CDX` API with `resumeKey` pagination + `waybackurls`) in **both** individual domain mode and `--company` mode

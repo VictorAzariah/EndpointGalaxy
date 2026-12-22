@@ -344,6 +344,9 @@ def test_end_to_end_engine_dir_scan_merges_endpoints_and_keeps_sole_txt(tmp_path
     report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
     assert report["summary"]["dir_scan_findings"] == 1
     assert report["dir_scan"]["tool_used"] == "pathplunderer"
+    assert "potentially_vulnerable_or_interesting" in report
+    assert report["summary"]["highlights_count"] == len(report["potentially_vulnerable_or_interesting"])
+    assert any(h["category"] == "Dir-Scan Hit" for h in report["potentially_vulnerable_or_interesting"])
     assert (tmp_path / "report.html").is_file()
     assert (tmp_path / "report.docx").is_file()
     assert (tmp_path / "report.pdf").is_file()

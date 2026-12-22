@@ -306,3 +306,85 @@ def test_write_all_reports_creates_only_expected_formats_atomically(tmp_path):
     assert [p for p in tmp_path.iterdir() if p.name.endswith(".tmp")] == []
     for p in paths.values():
         assert p.is_file() and p.stat().st_size > 500
+
+
+def test_potentially_vulnerable_or_interesting_appears_at_top_and_ranks_findings(capsys):
+    data = _sample_report_data()
+    data["endpoints"]["js_secrets"] = [
+        {"severity": "critical", "secret_type": "Private Key", "masked_value": "-----***KEY", "line_number": 3, "url": "https://api.example.com/key.pem"},
+    ]
+    data["endpoints"]["file_paths"] = [
+        {"category": "config_file", "file_path": "/etc/nginx/nginx.conf", "source_url": "https://api.example.com/app.js"},
+    ]
+    data["recon"] = {
+        "enabled": True,
+        "whois": {"vulnerabilities": [{"severity": "medium", "check": "Missing Lock", "detail": "No transfer lock"}]},
+        "dns_mx_audit": {"vulnerabilities": [{"severity": "high", "check": "SPF +all", "detail": "Permissive SPF"}]},
+        "reverse_ip": [{"ip": "203.0.113.10", "cves": ["CVE-2024-9999"]}],
+        "github_recon": {
+            "secret_findings": [
+                {"tool": "trufflehog", "repository": "acme/web", "file": ".env", "secret_type": "API Key", "verified": True, "masked_value": "tok_***999"},
+            ],
+        },
+        "port_scan": {
+            "scans": [{
+                "ip": "203.0.113.10",
+                "open_ports": [
+                    {"port": 6379, "protocol": "tcp", "state": "open", "service": "redis", "version": "7.0"},
+                    {"port": 8080, "protocol": "tcp", "state": "open", "service": "http-proxy", "version": ""},
+                    {"port": 443, "protocol": "tcp", "state": "open", "service": "https", "version": ""},
+                ],
+            }],
+        },
+        "extended_passive": {
+            "tls_audit": {"issues": [{"severity": "high", "host": "api.example.com", "check": "Weak TLS", "detail": "TLSv1.0"}]},
+            "http_security": {"issues": [{"severity": "medium", "host": "api.example.com", "check": "Missing CSP", "detail": "No CSP header"}]},
+            "cloud_references": {"cloud_buckets": [{"provider": "AWS S3", "reference": "acme-backups.s3.amazonaws.com", "source": "https://api.example.com"}]},
+            "osint_pivots": {"high_value_subdomains": [{"subdomain": "admin.example.com", "keywords": "admin"}]},
+        },
+    }
+
+    highlights = reporting.build_juicy_highlights(data)
+    ranks = {"Critical": 0, "High": 1, "Medium": 2, "Low": 3, "Info": 4}
+    assert len(highlights) >= 12
+    assert [ranks[h["priority"]] for h in highlights] == sorted(ranks[h["priority"]] for h in highlights)
+    assert highlights[0]["priority"] == "Critical"
+    cats = {h["category"] for h in highlights}
+    assert {"Subdomain Takeover", "Exposed Secret / Key", "GitHub Secret", "Passive CVE", "Open Port (Nmap)", "Sensitive URL", "WHOIS Risk", "DNS / MX Risk", "TLS / SSL Issue", "HTTP Security", "Cloud Bucket Ref", "Leaked File Path", "High-Value Host"} <= cats
+    port_prios = {h["target"]: h["priority"] for h in highlights if h["category"] == "Open Port (Nmap)"}
+    assert port_prios["203.0.113.10:6379/tcp"] == "High"
+    assert port_prios["203.0.113.10:8080/tcp"] == "Medium"
+    assert port_prios["203.0.113.10:443/tcp"] == "Low"
+
+    # CLI: appears BEFORE Preflight & Segment 1
+    reporting.print_segmented_cli_report(data, quiet=False)
+    cli_plain = strip_ansi(capsys.readouterr().out)
+    assert cli_plain.index("POTENTIALLY VULNERABLE OR INTERESTING") < cli_plain.index("PREFLIGHT, TOOL INVENTORY & DIAGNOSTICS")
+
+    # HTML: appears immediately after Overview & BEFORE Section 1
+    html_out = reporting.render_html_report(data)
+    assert 'id="sec-juicy"' in html_out
+    assert html_out.index("0. Potentially Vulnerable or Interesting") < html_out.index("1. Preflight, Discovery Sources &amp; Diagnostics")
+
+    # DOCX: valid XML, appears once & BEFORE Section 1
+    import io
+    docx_bytes = reporting.build_docx_bytes(data)
+    with zipfile.ZipFile(io.BytesIO(docx_bytes), "r") as zf:
+        doc_xml = zf.read("word/document.xml").decode("utf-8")
+    ET.fromstring(doc_xml)
+    assert doc_xml.count("0. Potentially Vulnerable or Interesting") == 1
+    assert doc_xml.index("0. Potentially Vulnerable or Interesting") < doc_xml.index("1. Preflight, Discovery Sources &amp; Diagnostics")
+
+    # PDF: appears BEFORE Section 1
+    pdf_bytes = reporting.build_pdf_bytes(data)
+    streams = []
+    pos = 0
+    while True:
+        s_idx = pdf_bytes.find(b"stream\n", pos)
+        if s_idx == -1:
+            break
+        e_idx = pdf_bytes.find(b"\nendstream", s_idx)
+        streams.append(zlib.decompress(pdf_bytes[s_idx + 7: e_idx]).decode("latin-1"))
+        pos = e_idx + 10
+    joined = "\n".join(streams)
+    assert joined.index("0. Potentially Vulnerable or Interesting") < joined.index("1. Preflight, Discovery Sources & Diagnostics")
