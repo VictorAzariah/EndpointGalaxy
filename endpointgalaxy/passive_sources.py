@@ -7,7 +7,7 @@ from typing import Dict, List, Optional, Set
 from urllib.parse import quote as url_quote
 
 from .utils import COLORS, DiagnosticLogger, http_request_with_retry
-from .validation import is_in_scope, validate_and_normalize_domain
+from .validation import extract_host, is_in_scope, validate_and_normalize_domain
 
 
 def _record_first_seen(meta: Optional[Dict[str, str]], domain: str, ts: Optional[str]) -> None:
@@ -747,3 +747,133 @@ def fetch_zoomeye(
     except Exception as exc:
         print(COLORS.Fore.YELLOW + f"    [ZoomEye] error: {exc}")
     return sorted(hosts)
+
+
+def fetch_anubis_db(
+    domain: str,
+    *,
+    timeout: float = 15.0,
+    retries: int = 1,
+    logger: Optional[DiagnosticLogger] = None,
+) -> List[str]:
+    """Free unauthenticated Anubis-DB passive subdomain source (jldc.me)."""
+    try:
+        r = http_request_with_retry(
+            "GET",
+            f"https://jldc.me/anubis/subdomains/{url_quote(domain)}",
+            timeout=timeout,
+            retries=retries,
+            logger=logger,
+            source_name="Anubis-DB",
+        )
+        if not r or r.status_code != 200:
+            return []
+        data = _safe_json(r, "Anubis-DB", logger)
+        if not isinstance(data, list):
+            return []
+        hosts: Set[str] = set()
+        for entry in data:
+            outcome = validate_and_normalize_domain(str(entry or ""), allow_leading_wildcard_strip=True)
+            if outcome.is_valid and is_in_scope(outcome.normalized, domain):
+                hosts.add(outcome.normalized)
+        print(COLORS.Fore.CYAN + f"    [Anubis-DB] {len(hosts)} subdomains")
+        return sorted(hosts)
+    except Exception as exc:
+        if logger:
+            logger.debug(f"[Anubis-DB] error: {exc}")
+        return []
+
+
+def fetch_urlscan_subdomains(
+    domain: str,
+    api_key: Optional[str] = None,
+    *,
+    timeout: float = 20.0,
+    retries: int = 1,
+    logger: Optional[DiagnosticLogger] = None,
+) -> List[str]:
+    """URLScan.io passive search subdomain discovery (works free without key)."""
+    headers = {"API-Key": api_key} if api_key else {}
+    try:
+        r = http_request_with_retry(
+            "GET",
+            "https://urlscan.io/api/v1/search/",
+            params={"q": f"domain:{domain}", "size": "100"},
+            headers=headers,
+            timeout=timeout,
+            retries=retries,
+            logger=logger,
+            source_name="URLScan/DNS",
+        )
+        if not r or r.status_code != 200:
+            return []
+        data = _safe_json(r, "URLScan/DNS", logger)
+        if not isinstance(data, dict):
+            return []
+        hosts: Set[str] = set()
+        for item in data.get("results") or []:
+            if not isinstance(item, dict):
+                continue
+            for section in ("page", "task"):
+                sub_obj = item.get(section)
+                if not isinstance(sub_obj, dict):
+                    continue
+                cand = str(sub_obj.get("domain") or "").strip()
+                if not cand:
+                    continue
+                outcome = validate_and_normalize_domain(cand)
+                if outcome.is_valid and is_in_scope(outcome.normalized, domain):
+                    hosts.add(outcome.normalized)
+        print(COLORS.Fore.CYAN + f"    [URLScan/DNS] {len(hosts)} subdomains")
+        return sorted(hosts)
+    except Exception as exc:
+        if logger:
+            logger.debug(f"[URLScan/DNS] error: {exc}")
+        return []
+
+
+def fetch_wayback_subdomains(
+    domain: str,
+    *,
+    timeout: float = 20.0,
+    retries: int = 1,
+    logger: Optional[DiagnosticLogger] = None,
+) -> List[str]:
+    """Extract unique in-scope subdomains passively from Wayback Machine CDX records."""
+    try:
+        r = http_request_with_retry(
+            "GET",
+            "https://web.archive.org/cdx/search/cdx",
+            params={
+                "url": f"*.{domain}/*",
+                "output": "json",
+                "fl": "original",
+                "collapse": "urlkey",
+                "limit": "1000",
+            },
+            timeout=timeout,
+            retries=retries,
+            logger=logger,
+            source_name="Wayback/DNS",
+        )
+        if not r or r.status_code != 200:
+            return []
+        data = _safe_json(r, "Wayback/DNS", logger)
+        if not isinstance(data, list) or len(data) < 2:
+            return []
+        hosts: Set[str] = set()
+        for row in data[1:]:
+            if not isinstance(row, list) or not row:
+                continue
+            h = extract_host(str(row[0] or ""))
+            if not h:
+                continue
+            outcome = validate_and_normalize_domain(h)
+            if outcome.is_valid and is_in_scope(outcome.normalized, domain):
+                hosts.add(outcome.normalized)
+        print(COLORS.Fore.CYAN + f"    [Wayback/DNS] {len(hosts)} subdomains")
+        return sorted(hosts)
+    except Exception as exc:
+        if logger:
+            logger.debug(f"[Wayback/DNS] error: {exc}")
+        return []

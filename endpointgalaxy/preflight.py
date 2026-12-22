@@ -25,6 +25,7 @@ _PROVIDER_PROBES: Dict[str, Tuple[str, str, str, str, bool]] = {
     "leakix": ("LeakIX", "GET", "", "unverifiable", False),
     "ipinfo": ("IPinfo", "GET", "https://ipinfo.io/me", "bearer", True),
     "github": ("GitHub", "GET", "https://api.github.com/rate_limit", "bearer", True),
+    "gitlab": ("GitLab", "GET", "https://gitlab.com/api/v4/user", "header:PRIVATE-TOKEN", True),
     "hunter": ("Hunter.io", "GET", "https://api.hunter.io/v2/account", "query:api_key", True),
 }
 

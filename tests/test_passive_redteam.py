@@ -31,6 +31,7 @@ def test_subdomains_mode_runs_crawling_and_file_secrets_by_default(monkeypatch, 
     for fn_name in (
         "fetch_hackertarget", "fetch_certspotter", "fetch_rapiddns", "fetch_bufferover",
         "fetch_threatminer", "fetch_threatcrowd", "fetch_alienvault_subdomains", "fetch_leakix",
+        "fetch_anubis_db", "fetch_urlscan_subdomains", "fetch_wayback_subdomains",
         "attempt_zone_transfer", "bruteforce_subdomains", "permutation_scan",
     ):
         monkeypatch.setattr(engine, fn_name, lambda *a, **kw: [])

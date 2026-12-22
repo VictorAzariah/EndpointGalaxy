@@ -323,6 +323,7 @@ def test_mode_both_runs_recon_and_active_bruteforce_by_default_into_all_reports(
     for fn_name in (
         "fetch_hackertarget", "fetch_certspotter", "fetch_rapiddns", "fetch_bufferover",
         "fetch_threatminer", "fetch_threatcrowd", "fetch_alienvault_subdomains", "fetch_leakix",
+        "fetch_anubis_db", "fetch_urlscan_subdomains", "fetch_wayback_subdomains",
         "attempt_zone_transfer", "permutation_scan",
     ):
         monkeypatch.setattr(engine, fn_name, lambda *a, **kw: [])

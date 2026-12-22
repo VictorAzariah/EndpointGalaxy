@@ -52,6 +52,7 @@ API_KEY_DEFINITIONS: Dict[str, Tuple[str, str, str]] = {
     "leakix": ("--leakix-key", "LEAKIX_API_KEY", "LeakIX"),
     "ipinfo": ("--ipinfo-token", "IPINFO_TOKEN", "IPinfo"),
     "github": ("--github-token", "GITHUB_TOKEN", "GitHub"),
+    "gitlab": ("--gitlab-token", "GITLAB_TOKEN", "GitLab"),
     "hunter": ("--hunter-key", "HUNTER_API_KEY", "Hunter.io"),
 }
 
@@ -282,6 +283,7 @@ def resolve_api_keys(args) -> Dict[str, str]:
         "leakix": "leakix_key",
         "ipinfo": "ipinfo_token",
         "github": "github_token",
+        "gitlab": "gitlab_token",
         "hunter": "hunter_key",
     }
     keys: Dict[str, str] = {}

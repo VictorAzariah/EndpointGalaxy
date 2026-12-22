@@ -55,6 +55,7 @@ def test_full_scan_categories_outputs_json_and_resume(monkeypatch, capsys, tmp_p
     for fn_name in (
         "fetch_hackertarget", "fetch_certspotter", "fetch_rapiddns", "fetch_bufferover",
         "fetch_threatminer", "fetch_threatcrowd", "fetch_alienvault_subdomains", "fetch_leakix",
+        "fetch_anubis_db", "fetch_urlscan_subdomains", "fetch_wayback_subdomains",
     ):
         monkeypatch.setattr(engine, fn_name, lambda *a, **kw: [])
 

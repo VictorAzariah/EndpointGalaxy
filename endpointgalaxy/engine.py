@@ -15,9 +15,18 @@ from .cli_tools import (
     amass_enum_for_asn,
     fetch_amass_active,
     fetch_amass_passive,
+    fetch_asnmap_cidrs,
     fetch_assetfinder,
+    fetch_cero,
+    fetch_chaos_cli,
+    fetch_dnsrecon,
     fetch_findomain,
+    fetch_github_subdomains,
+    fetch_gitlab_subdomains,
     fetch_subfinder,
+    fetch_sublist3r,
+    fetch_tlsx_san,
+    fetch_uncover,
     get_asns_from_ips,
     resolve_host_to_ips,
 )
@@ -69,6 +78,7 @@ from .takeover import scan_takeover_candidates
 from .tool_health import TOOL_SPECS, check_single_tool
 from .passive_sources import (
     fetch_alienvault_subdomains,
+    fetch_anubis_db,
     fetch_binaryedge,
     fetch_bufferover,
     fetch_censys_subdomains,
@@ -83,7 +93,9 @@ from .passive_sources import (
     fetch_shodan_subdomains,
     fetch_threatcrowd,
     fetch_threatminer,
+    fetch_urlscan_subdomains,
     fetch_virustotal,
+    fetch_wayback_subdomains,
     fetch_zoomeye,
 )
 from .state import ScanCheckpoint
@@ -307,6 +319,14 @@ def run_subdomain_discovery(
                 collector.add_candidates("subfinder", fetch_subfinder(domain, logger=logger))
             if not getattr(args, "no_findomain", False):
                 collector.add_candidates("findomain", fetch_findomain(domain, logger=logger))
+            collector.add_candidates("chaos-cli", fetch_chaos_cli(domain, api_key=api_keys.get("chaos", ""), logger=logger))
+            collector.add_candidates("github-subdomains", fetch_github_subdomains(domain, github_token=api_keys.get("github", ""), logger=logger))
+            collector.add_candidates("gitlab-subdomains", fetch_gitlab_subdomains(domain, gitlab_token=api_keys.get("gitlab", ""), logger=logger))
+            collector.add_candidates("sublist3r", fetch_sublist3r(domain, logger=logger))
+            collector.add_candidates("tlsx", fetch_tlsx_san(domain, logger=logger))
+            collector.add_candidates("cero", fetch_cero(domain, logger=logger))
+            collector.add_candidates("uncover", fetch_uncover(domain, logger=logger))
+            collector.add_candidates("dnsrecon", fetch_dnsrecon(domain, logger=logger))
         else:
             print(COLORS.Fore.YELLOW + "    [CLI] skipped (--no-external-tools)")
         _sync_cp("phase1_cli")
@@ -342,6 +362,10 @@ def run_subdomain_discovery(
                 fetch_leakix(domain, api_keys.get("leakix"), timeout=max(timeout, 20.0), retries=retries, logger=logger, first_seen_out=first_seen_meta),
                 first_seen_map=first_seen_meta,
             )
+            collector.add_candidates("anubis-db", fetch_anubis_db(domain, timeout=max(timeout, 15.0), retries=min(retries, 1), logger=logger))
+            collector.add_candidates("urlscan-dns", fetch_urlscan_subdomains(domain, api_keys.get("urlscan"), timeout=max(timeout, 20.0), retries=min(retries, 1), logger=logger))
+            if not getattr(args, "no_wayback", False):
+                collector.add_candidates("wayback-dns", fetch_wayback_subdomains(domain, timeout=max(timeout, 20.0), retries=min(retries, 1), logger=logger))
         else:
             print(COLORS.Fore.YELLOW + "    [Passive APIs] skipped (--no-passive-apis)")
         _sync_cp("phase2_passive")
@@ -458,6 +482,10 @@ def run_subdomain_discovery(
     else:
         print(COLORS.Fore.MAGENTA + "\n[Phase 6] ASN enrichment")
         if not getattr(args, "no_asn", False):
+            if not getattr(args, "no_external_tools", False):
+                asnmap_cidrs = fetch_asnmap_cidrs(domain, company=company, logger=logger)
+                if asnmap_cidrs:
+                    print(COLORS.Fore.CYAN + f"    [asnmap] {len(asnmap_cidrs)} CIDR range(s): {', '.join(asnmap_cidrs[:10])}")
             all_ips: Set[str] = set()
             for host in sorted(collector.records.keys()):
                 if is_in_scope(host, domain):
@@ -596,12 +624,21 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
 
     available_tools: List[str] = []
     missing_tools: List[str] = []
+    missing_details: List[Dict[str, str]] = []
     from .utils import find_executable
     for spec in TOOL_SPECS:
         if find_executable(spec.executables):
             available_tools.append(spec.name)
         else:
             missing_tools.append(spec.name)
+            missing_details.append({"name": spec.name, "description": spec.description})
+
+    _tool_groups = (
+        ("Subdomain / Passive", {"subfinder", "assetfinder", "findomain", "amass", "chaos", "github-subdomains", "gitlab-subdomains", "sublist3r", "tlsx", "cero", "uncover"}),
+        ("DNS / ASN / Recon", {"dnsx", "puredns", "shuffledns", "massdns", "dnsgen", "altdns", "asnmap", "dnsrecon", "theHarvester", "whois", "dig"}),
+        ("Archive / Crawling", {"gau", "urlfinder", "waybackurls", "hakrawler", "gospider", "katana"}),
+        ("Secrets / Scan / Git", {"trufflehog", "gitleaks", "gitdorker", "nmap", "pathplunderer", "dirb", "git"}),
+    )
 
     if not getattr(args, "quiet", False):
         if available_tools:
@@ -610,12 +647,25 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
                 COLORS.Fore.CYAN,
             )
         else:
-            logger.warn("[!] External tools available (0): none detected in PATH or managed tools dir.")
+            logger.warn("[WARNING] External tools available (0): none detected in PATH or managed tools dir.")
         if missing_tools:
-            logger.warn(f"[!] External tools missing   ({len(missing_tools)}): {', '.join(missing_tools)}")
+            logger.warn(
+                f"[WARNING] External tools missing ({len(missing_tools)}/{len(TOOL_SPECS)}): {', '.join(missing_tools)}"
+            )
+            missing_set = set(missing_tools)
+            grouped_seen: Set[str] = set()
+            for grp_label, grp_names in _tool_groups:
+                grp_missing = sorted(missing_set & grp_names)
+                if grp_missing:
+                    grouped_seen.update(grp_missing)
+                    logger.warn(f"[WARNING]   - {grp_label:<20}: {', '.join(grp_missing)}")
+            ungrouped = sorted(missing_set - grouped_seen)
+            if ungrouped:
+                logger.warn(f"[WARNING]   - {'Other':<20}: {', '.join(ungrouped)}")
         if getattr(args, "no_external_tools", False):
-            logger.warn("[*] External CLI execution disabled (--no-external-tools); using built-in Python sources.")
+            logger.warn("[WARNING] External CLI execution disabled (--no-external-tools); using built-in Python sources.")
         elif missing_tools:
+            logger.warn("[WARNING] Affected phases will skip missing binaries or fall back to built-in Python modules.")
             logger.info("    Tip: run '--check-tools' or '--update-tools' to audit/install optional tools.", COLORS.Fore.WHITE)
 
     active_keys = [k for k, v in api_keys.items() if v]
@@ -1185,6 +1235,7 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
         "tool_inventory": {
             "available": available_tools,
             "missing": missing_tools,
+            "missing_details": missing_details,
         },
         "source_counts": dict(collector.source_counts),
         "preflight": [p.to_dict() for p in preflight_results],

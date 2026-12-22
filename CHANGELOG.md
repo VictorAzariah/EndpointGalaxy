@@ -4,6 +4,24 @@ All notable changes to EndpointGalaxy (`endpointgalaxy`) are documented in this 
 
 The format follows [Semantic Versioning](https://semver.org/).
 
+## [4.9.0] - 2026-12-22
+
+### Added
+- **10 Additional Optional Passive Red-Team Enumeration Tools (`cli_tools.py`, `tool_health.py`, `doctor.py`, `engine.py`, `endpoints.py`)**:
+  - `chaos` (`chaos-client` — passes `PDCP_API_KEY` via subprocess env, not argv)
+  - `github-subdomains` (passes `GITHUB_TOKEN` via subprocess env, not argv)
+  - `gitlab-subdomains` (adds `--gitlab-token` / `GITLAB_TOKEN` + read-only `/api/v4/user` preflight check)
+  - `sublist3r`, `tlsx` (`-san -cn`), `cero` (TLS SAN scraper), `asnmap` (passive CIDR/ASN mapping in Phase 6), `uncover` (multi-engine passive discovery), `dnsrecon` (`-t std -j`), and `urlfinder` (passive archive URL discovery in endpoint collection & `historical_sources`).
+  - `TOOL_SPECS` now audits **35** external binaries plus Common Crawl and Wayback APIs.
+- **3 New Built-In Free Passive Subdomain APIs (`passive_sources.py`)**:
+  - `fetch_anubis_db` (`jldc.me`), `fetch_urlscan_subdomains` (`urlscan.io` public search), and `fetch_wayback_subdomains` (Wayback Machine CDX hostname extraction).
+- **Subprocess Env Support (`utils.py`)**: added optional `env=` parameter to `run_subprocess_detailed()` so token-based CLI tools avoid leaking secrets in command-line arguments.
+
+### Changed
+- **Explicit Startup `[WARNING]` Flags for Missing Tools (`engine.py`, `reporting.py`)**:
+  - On scan initiation, missing external tools are now flagged explicitly with `[WARNING]` (summary count `N/TOTAL` plus category-grouped `[WARNING]` lines for `Subdomain / Passive`, `DNS / ASN / Recon`, `Archive / Crawling`, and `Secrets / Scan / Git`) and persisted under `tool_inventory.missing_details`.
+  - Fixed `_tone_for_value("Missing")` in `reporting.py` so missing tools render with amber/yellow warning tones across CLI, HTML, DOCX, and PDF reports instead of muted grey.
+
 ## [4.8.0] - 2026-12-22
 
 ### Added

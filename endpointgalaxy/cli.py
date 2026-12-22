@@ -227,6 +227,7 @@ Environment variables:
     g_api.add_argument("--leakix-key", default="", metavar="KEY", help="LeakIX API key (env: LEAKIX_API_KEY)")
     g_api.add_argument("--ipinfo-token", default="", metavar="TOKEN", help="IPinfo token for ASN lookup (env: IPINFO_TOKEN)")
     g_api.add_argument("--github-token", default="", metavar="TOKEN", help="GitHub Personal Access Token for GitHub Recon (env: GITHUB_TOKEN)")
+    g_api.add_argument("--gitlab-token", default="", metavar="TOKEN", help="GitLab Personal Access Token for gitlab-subdomains (env: GITLAB_TOKEN)")
     g_api.add_argument("--hunter-key", default="", metavar="KEY", help="Hunter.io API key for surface-web email discovery (env: HUNTER_API_KEY)")
 
     # 9. Performance and Timeouts

@@ -131,11 +131,11 @@ def test_pip_install_updater_flow_and_verification(monkeypatch, capsys):
         "fetch_latest_github_release",
         lambda timeout=15.0: (
             {
-                "tag": "v4.9.0",
-                "version": "4.9.0",
-                "name": "v4.9.0",
-                "html_url": "https://github.com/VictorAzariah/EndpointGalaxy/releases/tag/v4.9.0",
-                "zipball_url": "https://github.com/VictorAzariah/EndpointGalaxy/archive/refs/tags/v4.9.0.zip",
+                "tag": "v99.0.0",
+                "version": "99.0.0",
+                "name": "v99.0.0",
+                "html_url": "https://github.com/VictorAzariah/EndpointGalaxy/releases/tag/v99.0.0",
+                "zipball_url": "https://github.com/VictorAzariah/EndpointGalaxy/archive/refs/tags/v99.0.0.zip",
             },
             "",
         ),
@@ -149,16 +149,16 @@ def test_pip_install_updater_flow_and_verification(monkeypatch, capsys):
             return 0, "pip 26.3", ""
         if cmd[1:3] == ["-m", "pip"] and cmd[3] == "install":
             assert cmd[0] == sys.executable
-            assert "v4.9.0.zip" in cmd[-1]
+            assert "v99.0.0.zip" in cmd[-1]
             return 0, "Successfully installed", ""
         if cmd[1] == "-c":
-            return 0, "4.9.0", ""
+            return 0, "99.0.0", ""
         return 1, "", "unexpected"
 
     monkeypatch.setattr(updater, "_run_cmd", fake_run)
     monkeypatch.setattr(updater, "_find_locked_windows_launchers", lambda: [])
     assert updater._update_pip_install(ctx) == 0
-    assert "Successfully updated and verified EndpointGalaxy v4.9.0" in capsys.readouterr().out
+    assert "Successfully updated and verified EndpointGalaxy v99.0.0" in capsys.readouterr().out
     assert len(calls) == 3
 
 
@@ -170,11 +170,11 @@ def test_pip_install_updater_aborts_cleanly_when_windows_exe_locked(tmp_path, mo
         "fetch_latest_github_release",
         lambda timeout=15.0: (
             {
-                "tag": "v4.9.0",
-                "version": "4.9.0",
-                "name": "v4.9.0",
+                "tag": "v99.0.0",
+                "version": "99.0.0",
+                "name": "v99.0.0",
                 "html_url": "u",
-                "zipball_url": "https://example/v4.9.0.zip",
+                "zipball_url": "https://example/v99.0.0.zip",
             },
             "",
         ),
@@ -204,7 +204,7 @@ def test_pip_install_updater_rolls_back_staged_launcher_on_failure(tmp_path, mon
     monkeypatch.setattr(
         updater,
         "fetch_latest_github_release",
-        lambda timeout=15.0: ({"tag": "v4.9.0", "version": "4.9.0", "name": "v4.9.0", "html_url": "u", "zipball_url": "z.zip"}, ""),
+        lambda timeout=15.0: ({"tag": "v99.0.0", "version": "99.0.0", "name": "v99.0.0", "html_url": "u", "zipball_url": "z.zip"}, ""),
     )
     monkeypatch.setattr(updater, "_stage_windows_launchers_for_upgrade", lambda: [(exe, bak)] if False else [])
     # Simulate staged rename directly and verify rollback on failure
@@ -241,7 +241,7 @@ def test_linux_pip_update_includes_break_system_packages_outside_venv(monkeypatc
         updater,
         "fetch_latest_github_release",
         lambda timeout=15.0: (
-            {"tag": "v4.9.0", "version": "4.9.0", "name": "v4.9.0", "html_url": "u", "zipball_url": "https://example/v4.9.0.zip"},
+            {"tag": "v99.0.0", "version": "99.0.0", "name": "v99.0.0", "html_url": "u", "zipball_url": "https://example/v99.0.0.zip"},
             "",
         ),
     )
@@ -254,10 +254,10 @@ def test_linux_pip_update_includes_break_system_packages_outside_venv(monkeypatc
             return 0, "pip 26.3 from /usr/lib/python3/dist-packages/pip (python 3.14)", ""
         if cmd[1:4] == ["-m", "pip", "install"]:
             assert "--break-system-packages" in cmd
-            assert cmd[-1] == "https://example/v4.9.0.zip"
+            assert cmd[-1] == "https://example/v99.0.0.zip"
             return 0, "Successfully installed", ""
         if cmd[1] == "-c":
-            return 0, "4.9.0", ""
+            return 0, "99.0.0", ""
         return 1, "", "unexpected"
 
     monkeypatch.setattr(updater, "_run_cmd", fake_run)
@@ -276,7 +276,7 @@ def test_linux_pip_update_includes_break_system_packages_outside_venv(monkeypatc
             assert "--break-system-packages" not in cmd
             return 0, "Successfully installed", ""
         if cmd[1] == "-c":
-            return 0, "4.9.0", ""
+            return 0, "99.0.0", ""
         return 1, "", "unexpected"
 
     monkeypatch.setattr(updater, "_run_cmd", fake_run_venv)

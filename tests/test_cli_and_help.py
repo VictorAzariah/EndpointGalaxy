@@ -136,6 +136,7 @@ def test_all_cli_options_parse_correctly():
         "--leakix-key", "k12",
         "--ipinfo-token", "k13",
         "--github-token", "k14",
+        "--gitlab-token", "k16",
         "--hunter-key", "k15",
         "--threads", "15",
         "--domain-concurrency", "8",

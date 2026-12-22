@@ -43,7 +43,7 @@ _XML_INVALID_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f]")
 def _tone_for_value(value: Any) -> str:
     """Classify a status, HTTP code, severity, or category label into a semantic tone."""
     txt = str(value or "").strip().lower()
-    if not txt or txt in ("-", "none", "not_tested", "missing", "disabled"):
+    if not txt or txt in ("-", "none", "not_tested", "disabled"):
         return "muted"
     if txt.isdigit():
         code = int(txt)

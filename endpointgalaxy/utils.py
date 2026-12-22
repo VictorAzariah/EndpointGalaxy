@@ -245,6 +245,7 @@ def run_subprocess_detailed(
     input_text: Optional[str] = None,
     timeout: int = 60,
     logger: Optional[DiagnosticLogger] = None,
+    env: Optional[Dict[str, str]] = None,
 ) -> SubprocessOutcome:
     """Run an external command safely and return stdout, stderr, returncode, and timeout state."""
     if not cmd:
@@ -261,6 +262,7 @@ def run_subprocess_detailed(
             check=False,
             timeout=timeout,
             shell=False,
+            env=env,
         )
         return SubprocessOutcome(
             returncode=r.returncode,

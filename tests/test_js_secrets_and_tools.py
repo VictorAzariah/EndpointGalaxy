@@ -18,6 +18,7 @@ def test_startup_prints_both_available_and_missing_tools(monkeypatch, capsys, tm
     for fn_name in (
         "fetch_hackertarget", "fetch_certspotter", "fetch_rapiddns", "fetch_bufferover",
         "fetch_threatminer", "fetch_threatcrowd", "fetch_alienvault_subdomains", "fetch_leakix",
+        "fetch_anubis_db", "fetch_urlscan_subdomains", "fetch_wayback_subdomains",
     ):
         monkeypatch.setattr(engine, fn_name, lambda *a, **kw: [])
     monkeypatch.setattr(engine, "attempt_zone_transfer", lambda *a, **kw: [])
@@ -49,14 +50,17 @@ def test_startup_prints_both_available_and_missing_tools(monkeypatch, capsys, tm
     assert rc == 0
     out = capsys.readouterr().out
     assert "External tools available (2): gau, subfinder" in out
-    assert "External tools missing" in out
-    for missing in ("waybackurls", "hakrawler", "amass", "dnsx"):
+    assert "[WARNING] External tools missing" in out
+    assert "[WARNING]   - Subdomain / Passive" in out
+    assert "[WARNING]   - DNS / ASN / Recon" in out
+    for missing in ("waybackurls", "hakrawler", "amass", "dnsx", "asnmap", "tlsx", "urlfinder"):
         assert missing in out
 
     report = json.loads((out_dir / "report.json").read_text(encoding="utf-8"))
     assert report["tool_inventory"]["available"] == ["gau", "subfinder"]
     assert "hakrawler" in report["tool_inventory"]["missing"]
     assert "waybackurls" in report["tool_inventory"]["missing"]
+    assert any(d["name"] == "hakrawler" for d in report["tool_inventory"]["missing_details"])
 
     html_txt = (out_dir / "report.html").read_text(encoding="utf-8")
     assert "External Tool Inventory" in html_txt

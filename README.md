@@ -14,7 +14,7 @@
 [![Python](https://img.shields.io/badge/Python-3.9%2B-blue?style=flat-square&logo=python)](https://python.org)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-purple?style=flat-square)](https://github.com/VictorAzariah/EndpointGalaxy)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-4.8.0-orange?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-4.9.0-orange?style=flat-square)](CHANGELOG.md)
 
 </div>
 
@@ -33,12 +33,12 @@ It combines **15+ passive intelligence sources**, organization-name discovery, m
 ### Subdomain Discovery & Validation Engine
 | Phase | Technique | Sources & Capabilities |
 |---|---|---|
-| 1 | CLI tools | `amass` (passive/active), `subfinder`, `assetfinder`, `findomain` |
-| 2 | Free passive APIs | `crt.sh`, `HackerTarget`, `CertSpotter`, `RapidDNS`, `BufferOver`, `ThreatMiner`, `ThreatCrowd`, `AlienVault OTX`, `LeakIX` |
+| 1 | CLI tools | `amass` (passive/active), `subfinder`, `assetfinder`, `findomain`, `chaos`, `github-subdomains`, `gitlab-subdomains`, `sublist3r`, `tlsx`, `cero`, `uncover`, `dnsrecon` |
+| 2 | Free passive APIs | `crt.sh`, `HackerTarget`, `CertSpotter`, `RapidDNS`, `BufferOver`, `ThreatMiner`, `ThreatCrowd`, `AlienVault OTX`, `LeakIX`, `Anubis-DB`, `URLScan/DNS`, `Wayback/DNS` |
 | 3 | API-key sources | `Shodan`, `SecurityTrails`, `VirusTotal v3`, `FullHunt`, `BinaryEdge`, `Censys`, `Chaos`, `ZoomEye` |
 | 4 | Company discovery | `crt.sh/org`, `ViewDNS Reverse WHOIS`, `Shodan org`, `Censys org`, `theHarvester` |
 | 5 | Active techniques | Zone transfer (`AXFR`), multi-probe wildcard detection, DNS brute-force (`puredns`/`shuffledns`/`massdns`/Python fallback) |
-| 6 | ASN enrichment | `ipinfo` lookup + `amass` ASN enumeration |
+| 6 | ASN enrichment | `ipinfo` lookup + `asnmap` CIDR mapping + `amass` ASN enumeration |
 | 7 | Permutations | `dnsgen` / `altdns` / bounded Python permutation engine |
 | 8 | Verification | Multi-resolver DNS (`A`/`AAAA`/`CNAME`, `SERVFAIL` fallback) + optional `dnsx` pass |
 
@@ -53,7 +53,7 @@ It combines **15+ passive intelligence sources**, organization-name discovery, m
 - **Wayback Machine** (`CDX` API with `resumeKey` pagination + `waybackurls`) in **both** individual domain mode and `--company` mode
 - **CommonCrawl** (dynamic latest `cdx-api` indices via `collinfo.json`, pagination, and custom `--cc-index`)
 - **AlienVault OTX** & **URLScan.io** (scope-prioritized)
-- **Crawlers & multi-file secrets in all modes by default**: built-in PathPlunderer-style `LivePageCrawler` (right-page HTML/JS/CSS/sitemap/open-directory crawling with SPA deduplication & static-junk filtering) + external `gau`, `gospider`, `hakrawler`, `katana`, and multi-file secret/path extraction run across `subdomains`, `endpoints`, and `both` modes by default (unless disabled via `--no-crawl`, `--no-js-secrets`/`--no-file-secrets`, `--no-http-probe`, or `--offline`)
+- **Crawlers & multi-file secrets in all modes by default**: built-in PathPlunderer-style `LivePageCrawler` (right-page HTML/JS/CSS/sitemap/open-directory crawling with SPA deduplication & static-junk filtering) + external `gau`, `urlfinder`, `gospider`, `hakrawler`, `katana`, and multi-file secret/path extraction run across `subdomains`, `endpoints`, and `both` modes by default (unless disabled via `--no-crawl`, `--no-js-secrets`/`--no-file-secrets`, `--no-http-probe`, or `--offline`)
 - **403 & error-host resilience**: passive/archive discovery continues cleanly even when live targets return `401`, `403`, `404`, `429`, `5xx`, timeouts, or TLS errors
 - **Non-destructive subdomain takeover checks**: correlates dangling `CNAME` records and provider fingerprints (`potential` to `manually_verified`), suppressing generic 404/NXDOMAIN false positives
 - **Context-aware sensitive URL classification**: structural scoring over path segments, extensions, filenames, and query parameter metadata instead of noisy substring matching
@@ -68,7 +68,7 @@ It combines **15+ passive intelligence sources**, organization-name discovery, m
   - **Active Nmap Port Scanning**: runs `nmap -p- -sS -Pn -n --min-rate 140 <host> --open -sVC` across unique resolving IPs (with automatic `-sT` fallback if raw-socket/Npcap privileges are unavailable)
   - **Extended Passive Red-Team Checks (`endpointgalaxy/passive_redteam.py`, `--no-extended-passive`)**: TLS certificate & protocol posture (SANs, expiry, `< TLSv1.2`), HTTP security headers/CORS/cookies/WAF/tech-stack fingerprinting, extended email auth (MTA-STS, TLS-RPT, BIMI, 14 DKIM selectors, SPF lookup depth, DMARC `pct`/`rua`), SaaS & Entra ID/OIDC tenant + SRV fingerprinting, BGP/ASN/netblock summary, passive cloud storage bucket & external workspace references, npm/PyPI/Docker Hub/GitLab/SwaggerHub footprint, well-known files (`security.txt`, Android/iOS app links, `crossdomain.xml`, sensitive `robots.txt` rules, pure-Python Shodan `http.favicon.hash`), linked social profiles, high-value subdomain naming patterns, and tailored OSINT dork pivots
 - **Curated 1,441-word active DNS brute-force wordlist**: enabled by default in `--mode both` and `--company` modes
-- **API credential preflight & tool health**: `--preflight` safely validates configured keys before scanning; `--check-tools` audits 25 external binaries plus Common Crawl and Wayback APIs; scan startup lists both available and missing external tools
+- **API credential preflight & tool health**: `--preflight` safely validates configured keys before scanning; `--check-tools` audits 35 external binaries plus Common Crawl and Wayback APIs; scan startup flags missing external tools with grouped `[WARNING]` banners and warning badges in reports
 - **Optional directory scanning (`--dir-scan {auto,pathplunderer,dirb}`)**: opt-in directory discovery on alive in-scope (`2xx`/`3xx`) endpoints (disabled by default; no 403/WAF bypass flags; masks any secrets reported by PathPlunderer JSONL; supports `--dir-wordlist`, `--dir-max-targets`, and `--dir-timeout`)
 
 ---
@@ -78,7 +78,7 @@ It combines **15+ passive intelligence sources**, organization-name discovery, m
 - **Python**: 3.9 or higher (tested on 3.9–3.13)
 - **Operating Systems**: Windows 10 / 11, Kali Linux, Ubuntu, Debian, and other standard Linux distributions
 - **Python packages**: `httpx`, `tldextract`, `idna`, `colorama`, `dnspython`, `requests`
-- **Optional external tools**: `subfinder`, `amass`, `assetfinder`, `findomain`, `dnsx`, `puredns`, `shuffledns`, `massdns`, `waybackurls`, `gau`, `gospider`, `hakrawler`, `katana`, `pathplunderer`, `dirb`, `dnsgen`, `altdns`, `theHarvester`, `nmap`, `trufflehog`, `gitleaks`, `gitdorker`, `whois`, `dig` (core scans run without any external tools installed)
+- **Optional external tools**: `subfinder`, `amass`, `assetfinder`, `findomain`, `chaos`, `github-subdomains`, `gitlab-subdomains`, `sublist3r`, `tlsx`, `cero`, `asnmap`, `uncover`, `dnsrecon`, `dnsx`, `puredns`, `shuffledns`, `massdns`, `waybackurls`, `gau`, `urlfinder`, `gospider`, `hakrawler`, `katana`, `pathplunderer`, `dirb`, `dnsgen`, `altdns`, `theHarvester`, `nmap`, `trufflehog`, `gitleaks`, `gitdorker`, `whois`, `dig`, `git` (core scans run without any external tools installed)
 
 ---
 
@@ -289,6 +289,7 @@ endpointgalaxy example.com --company "Acme Corp" \
 | `--leakix-key KEY` | `LEAKIX_API_KEY` | LeakIX |
 | `--ipinfo-token TOKEN` | `IPINFO_TOKEN` | IPinfo ASN lookup |
 | `--github-token TOKEN` | `GITHUB_TOKEN` | GitHub Personal Access Token |
+| `--gitlab-token TOKEN` | `GITLAB_TOKEN` | GitLab Personal Access Token (`gitlab-subdomains`) |
 | `--hunter-key KEY` | `HUNTER_API_KEY` | Hunter.io email discovery |
 
 ### 9. Performance and Timeouts

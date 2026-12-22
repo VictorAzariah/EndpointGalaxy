@@ -37,6 +37,7 @@ class ToolSpec:
 
 TOOL_SPECS: Tuple[ToolSpec, ...] = (
     ToolSpec("gau", ("gau", "getallurls"), ("--version",), ("--help",), ("subs",), "lc/gau", "github.com/lc/gau/v2/cmd/gau@latest", description="Multi-source archive URL fetcher"),
+    ToolSpec("urlfinder", ("urlfinder",), ("-version",), ("-h",), ("-d", "-silent"), "projectdiscovery/urlfinder", "github.com/projectdiscovery/urlfinder/cmd/urlfinder@latest", description="Passive archive URL discovery"),
     ToolSpec("waybackurls", ("waybackurls",), ("-h",), ("-h",), ("dates", "no-subs"), "tomnomnom/waybackurls", "github.com/tomnomnom/waybackurls@latest", description="Wayback Machine URL fetcher"),
     ToolSpec("hakrawler", ("hakrawler",), ("-h",), ("-h",), ("-d", "-subs"), "hakluke/hakrawler", "github.com/hakluke/hakrawler@latest", description="Fast Go web crawler"),
     ToolSpec("gospider", ("gospider",), ("--version",), ("-h",), ("-s", "-o"), "jaeles-project/gospider", "github.com/jaeles-project/gospider@latest", description="Web spider"),
@@ -45,6 +46,15 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
     ToolSpec("assetfinder", ("assetfinder",), ("-h",), ("-h",), ("subs-only",), "tomnomnom/assetfinder", "github.com/tomnomnom/assetfinder@latest", description="Fast subdomain finder"),
     ToolSpec("findomain", ("findomain", "findomain-linux", "findomain.exe"), ("--version",), ("--help",), ("-t", "--quiet"), "Findomain/Findomain", description="Multi-source subdomain enumerator"),
     ToolSpec("amass", ("amass",), ("-version",), ("enum", "-h"), ("-d",), "owasp-amass/amass", "github.com/owasp-amass/amass/v4/...@master", description="Deep subdomain & ASN enumerator"),
+    ToolSpec("chaos", ("chaos", "chaos-client"), ("-version",), ("-h",), ("-d", "-silent"), "projectdiscovery/chaos-client", "github.com/projectdiscovery/chaos-client/cmd/chaos@latest", description="ProjectDiscovery Chaos passive subdomains"),
+    ToolSpec("github-subdomains", ("github-subdomains",), ("-h",), ("-h",), ("-d", "-t"), "gwen001/github-subdomains", "github.com/gwen001/github-subdomains@latest", description="Passive subdomains from GitHub code search"),
+    ToolSpec("gitlab-subdomains", ("gitlab-subdomains",), ("-h",), ("-h",), ("-d", "-t"), "gwen001/gitlab-subdomains", "github.com/gwen001/gitlab-subdomains@latest", description="Passive subdomains from GitLab search"),
+    ToolSpec("sublist3r", ("sublist3r", "sublist3r.py"), ("-h",), ("-h",), ("-d",), "aboul3la/Sublist3r", pip_package="sublist3r", description="Classic OSINT passive subdomain enumerator"),
+    ToolSpec("tlsx", ("tlsx",), ("-version",), ("-h",), ("-san", "-cn"), "projectdiscovery/tlsx", "github.com/projectdiscovery/tlsx/cmd/tlsx@latest", description="TLS certificate SAN/CN passive hostname finder"),
+    ToolSpec("cero", ("cero",), ("-h",), ("-h",), ("-c", "-d"), "glebarez/cero", "github.com/glebarez/cero@latest", description="Fast TLS certificate SAN scraper"),
+    ToolSpec("asnmap", ("asnmap",), ("-version",), ("-h",), ("-d", "-org"), "projectdiscovery/asnmap", "github.com/projectdiscovery/asnmap/cmd/asnmap@latest", description="Passive ASN & CIDR netblock mapper"),
+    ToolSpec("uncover", ("uncover",), ("-version",), ("-h",), ("-q", "-silent"), "projectdiscovery/uncover", "github.com/projectdiscovery/uncover/cmd/uncover@latest", description="Multi-engine passive asset discovery (Shodan/Censys/FOFA)"),
+    ToolSpec("dnsrecon", ("dnsrecon", "dnsrecon.py"), ("-h",), ("-h",), ("-d", "-t"), "darkoperator/dnsrecon", pip_package="dnsrecon", description="Standard DNS & SRV enumeration tool"),
     ToolSpec("dnsx", ("dnsx",), ("-version",), ("-h",), ("-l", "-silent"), "projectdiscovery/dnsx", "github.com/projectdiscovery/dnsx/cmd/dnsx@latest", description="Fast DNS resolver & verifier"),
     ToolSpec("puredns", ("puredns",), ("version",), ("--help",), ("bruteforce",), "d3mondev/puredns", "github.com/d3mondev/puredns/v2@latest", description="DNS bruteforce & wildcard filter"),
     ToolSpec("shuffledns", ("shuffledns",), ("-version",), ("-h",), ("-d", "-w"), "projectdiscovery/shuffledns", "github.com/projectdiscovery/shuffledns/cmd/shuffledns@latest", description="MassDNS wrapper"),
