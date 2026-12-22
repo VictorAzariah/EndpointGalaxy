@@ -52,6 +52,11 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
     ToolSpec("dnsgen", ("dnsgen",), ("--help",), ("--help",), ("dnsgen",), pip_package="dnsgen", description="Subdomain permutation generator"),
     ToolSpec("altdns", ("altdns",), ("--help",), ("--help",), ("-i", "-w"), pip_package="py-altdns", description="Subdomain permutation generator"),
     ToolSpec("theHarvester", ("theHarvester", "theharvester"), ("--help",), ("--help",), ("-d", "-b"), "laramies/theHarvester", description="OSINT harvester"),
+    ToolSpec("nmap", ("nmap",), ("--version",), ("--help",), ("-sS", "-sV"), description="Port & service scanner (-p- -sS -Pn -n --min-rate 140 --open -sVC)"),
+    ToolSpec("trufflehog", ("trufflehog",), ("--version",), ("--help",), ("git", "github"), "trufflesecurity/trufflehog", "github.com/trufflesecurity/trufflehog/v3@latest", description="Git repository & secret scanner"),
+    ToolSpec("gitleaks", ("gitleaks",), ("version",), ("--help",), ("detect", "git"), "gitleaks/gitleaks", "github.com/gitleaks/gitleaks/v8@latest", description="Fast secret detection in Git repos"),
+    ToolSpec("gitdorker", ("gitdorker", "gitdocker", "GitDorker.py"), ("-h",), ("-h",), ("-q",), "obheda12/GitDorker", description="GitHub dork reconnaissance tool"),
+    ToolSpec("whois", ("whois",), ("--version",), ("--help",), ("whois",), description="WHOIS lookup utility (built-in RDAP/port-43 always available)"),
     ToolSpec("dig", ("dig",), ("-v",), ("-h",), ("dig",), description="DNS lookup / AXFR utility"),
     ToolSpec("git", ("git",), ("--version",), ("--help",), ("clone",), description="Git version control"),
 )

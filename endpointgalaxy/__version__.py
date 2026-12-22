@@ -1,6 +1,6 @@
 """Single authoritative version and repository metadata for EndpointGalaxy."""
 
-__version__ = "4.5.0"
+__version__ = "4.6.0"
 APP_NAME = "EndpointGalaxy"
 CLI_NAME = "endpointgalaxy"
 SCRIPT_NAME = "endpoint_galaxy.py"

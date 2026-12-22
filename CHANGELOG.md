@@ -4,6 +4,23 @@ All notable changes to EndpointGalaxy (`endpointgalaxy`) are documented in this 
 
 The format follows [Semantic Versioning](https://semver.org/).
 
+## [4.6.0] - 2026-12-22
+
+### Added
+- **PathPlunderer-style Multi-File Secrets & File Path Extraction (`endpointgalaxy/js_secrets.py`, `endpointgalaxy/crawler.py`)**:
+  - Extended scanning from `.js`-only assets to **all potential fetched readable files** (JS, HTML, JSON, `.env`, YAML, XML, `.map`, INI, properties, config, SQL, logs, txt — skipping static media/CSS/vendor bundles and soft-404 HTML wrappers).
+  - Extracts leaked Unix/Windows OS paths, source-map paths (`webpack:///`, `file:///`), config/backup file references, and internal API routes (`ExtractedFilePathFinding`) alongside strictly masked credentials/keys across CLI, HTML, DOCX, PDF, and JSON reports.
+- **Full Passive OSINT & Active Nmap Recon Suite (`endpointgalaxy/recon.py`)** executed automatically by default whenever `--company` or `--mode both` is enabled:
+  - **WHOIS / RDAP Lookup & Risk Audit** (`--no-whois`): checks expiration urgency, missing `clientTransferProhibited` transfer locks, DNSSEC status, risky EPP states, unredacted contact emails, and dangling NS hostnames.
+  - **DNS & MX Audit** (`--no-dns-audit`): enumerates `A`, `AAAA`, `NS`, `MX` (with IP resolution), `TXT` (SPF), `_dmarc`, `CAA`, and `SOA`, highlighting permissive SPF (`+all`), missing/weak DMARC, dangling MX targets, and missing CAA records.
+  - **Reverse IP & Shodan / Censys Enumeration** (`--no-reverse-ip`): resolves PTR hostnames, co-hosted domains, free Shodan InternetDB ports/CVEs, and optional Shodan/Censys API service details.
+  - **Multi-source Surface-Web Email Scraping** (`--no-emails`, `--hunter-key` / `HUNTER_API_KEY`): gathers email addresses from live pages, WHOIS contacts, `theHarvester`, Hunter.io, OpenPGP keyserver, and GitHub commits while preserving exact discovery source/URL provenance for every email.
+  - **GitHub Recon** (`--no-github-recon`, `--github-token` / `GITHUB_TOKEN`): discovers company GitHub organizations & public repositories and searches for exposed secrets using `trufflehog`, `gitleaks`, `gitdorker` (plus `gitdocker` alias), and native GitHub API inspection.
+  - **Digital Media Senior Management Disclosures** (`--no-management`): gathers publicly disclosed leadership titles/names across company website pages, JSON-LD `Person` schemas, Wikipedia, and GitHub org public member bios.
+  - **Active Nmap Port Scanning** (`--no-port-scan`, `--nmap-max-hosts`, `--nmap-timeout`): executes `nmap -p- -sS -Pn -n --min-rate 140 <host> --open -sVC` against unique resolving target IPs (with automatic `-sT` fallback if raw-socket/Npcap privileges are unavailable) and parses open ports, versions, and NSE scripts into all reports.
+- **Curated 1,441-word built-in DNS brute-force wordlist (`BUILTIN_WORDLIST`)**: enabled by default in both `--mode both` and `--company` runs.
+- **Tool Health & Startup Inventory (`tool_health.py`, `doctor.py`)**: added `nmap`, `trufflehog`, `gitleaks`, `gitdorker` (`gitdocker`), and `whois` checks across `--check-tools`, `--doctor`, and startup banners.
+
 ## [4.5.0] - 2026-12-18
 
 ### Added

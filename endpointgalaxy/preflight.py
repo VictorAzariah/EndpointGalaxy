@@ -24,6 +24,8 @@ _PROVIDER_PROBES: Dict[str, Tuple[str, str, str, str, bool]] = {
     "zoomeye": ("ZoomEye", "GET", "https://api.zoomeye.org/resources-info", "header:API-KEY", True),
     "leakix": ("LeakIX", "GET", "", "unverifiable", False),
     "ipinfo": ("IPinfo", "GET", "https://ipinfo.io/me", "bearer", True),
+    "github": ("GitHub", "GET", "https://api.github.com/rate_limit", "bearer", True),
+    "hunter": ("Hunter.io", "GET", "https://api.hunter.io/v2/account", "query:api_key", True),
 }
 
 _FORMAT_RE = re.compile(r"^[A-Za-z0-9._\-:+/=]{8,256}$")

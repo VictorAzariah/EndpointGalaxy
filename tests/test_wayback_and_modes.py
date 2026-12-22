@@ -100,6 +100,7 @@ def test_wayback_and_aggregation_in_company_endpoints_mode(monkeypatch, capsys, 
     monkeypatch.setattr(endpoints, "fetch_otx_full", lambda *a, **kw: [])
     monkeypatch.setattr(endpoints, "fetch_urlscan", lambda *a, **kw: [])
     monkeypatch.setattr(endpoints, "fetch_robots_and_sitemaps", lambda *a, **kw: [])
+    monkeypatch.setattr(engine, "run_comprehensive_recon", lambda *a, **kw: {"enabled": True, "whois": {}, "dns_mx_audit": {}, "reverse_ip": [], "shodan_censys_services": [], "emails": [], "email_source_stats": {}, "github_recon": {}, "senior_management": [], "port_scan": {"status": "skipped", "detail": "mocked", "scans": []}})
 
     rc = main([
         "acme.com",

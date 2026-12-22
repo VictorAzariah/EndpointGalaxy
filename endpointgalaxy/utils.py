@@ -209,6 +209,8 @@ def find_executable(names: Sequence[str]) -> Optional[str]:
             Path(os.getenv("GOPATH", "")) / "bin" if os.getenv("GOPATH") else Path.home() / "go" / "bin",
             Path(r"C:\Program Files\Git\cmd"),
             Path(r"C:\Program Files\GitHub CLI"),
+            Path(r"C:\Program Files\Nmap"),
+            Path(r"C:\Program Files (x86)\Nmap"),
         ])
     else:
         extra_dirs.extend([

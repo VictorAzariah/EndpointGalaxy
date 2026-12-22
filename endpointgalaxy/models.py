@@ -314,7 +314,7 @@ class ApiPreflightResult:
 
 @dataclass
 class JsSecretFinding:
-    """Credential or key indicator discovered inside an in-scope JavaScript file (strictly masked)."""
+    """Credential or key indicator discovered inside an in-scope file (strictly masked)."""
 
     url: str
     secret_type: str
@@ -326,6 +326,7 @@ class JsSecretFinding:
     entropy: float = 0.0
     http_status: Optional[int] = None
     sources: List[str] = field(default_factory=list)
+    file_type: str = "js"
     note: str = "Value masked for safety; verify authorization and rotate/revoke exposed credentials."
 
     def to_dict(self) -> Dict[str, Any]:
@@ -340,6 +341,29 @@ class JsSecretFinding:
             "entropy": self.entropy,
             "http_status": self.http_status,
             "sources": list(self.sources),
+            "file_type": self.file_type,
             "note": self.note,
+        }
+
+
+@dataclass
+class ExtractedFilePathFinding:
+    """Internal OS path, source-map file, config reference, or route leaked inside a fetched file."""
+
+    file_path: str
+    category: str  # "os_path", "source_map", "config_or_data_file", "sensitive_or_backup_file", "internal_route"
+    source_url: str
+    file_type: str = "txt"
+    line_number: int = 1
+    context_snippet: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "file_path": self.file_path,
+            "category": self.category,
+            "source_url": self.source_url,
+            "file_type": self.file_type,
+            "line_number": self.line_number,
+            "context_snippet": self.context_snippet,
         }
 

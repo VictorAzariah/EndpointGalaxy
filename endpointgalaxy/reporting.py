@@ -56,11 +56,11 @@ def _tone_for_value(value: Any) -> str:
         if code >= 500:
             return "danger"
         return "muted"
-    if any(k in txt for k in ("high", "critical", "rejected", "tls_error", "quota", "invalid", "manually_verified")):
+    if any(k in txt for k in ("high", "critical", "rejected", "tls_error", "quota", "invalid", "manually_verified", "expired", "dangling", "missing registrar", "+all")):
         return "danger"
-    if any(k in txt for k in ("medium", "potential", "timeout", "rate limit", "unresolved", "403", "warning", "unavailable", "missing")):
+    if any(k in txt for k in ("medium", "potential", "timeout", "rate limit", "unresolved", "403", "warning", "unavailable", "missing", "unsigned", "weak", "unprivileged", "skipped")):
         return "warn"
-    if any(k in txt for k in ("valid", "resolved", "good", "working", "tested", "available")):
+    if any(k in txt for k in ("valid", "resolved", "good", "working", "tested", "available", "completed", "open", "signed")):
         return "good"
     if any(k in txt for k in ("wildcard", "company")):
         return "purple"
@@ -112,6 +112,8 @@ def _unpack_report(report_data: Dict[str, Any]) -> Dict[str, Any]:
         "tool_inventory": report_data.get("tool_inventory") or {},
         "sens_findings": endpoints.get("sensitive_findings") or [],
         "js_secrets": endpoints.get("js_secrets") or [],
+        "file_paths": endpoints.get("file_paths") or [],
+        "recon": report_data.get("recon") or {},
         "alive_rows": endpoints.get("alive_detailed") or [],
         "js_rows": endpoints.get("javascript_urls") or [],
         "company_eps": endpoints.get("company_candidates") or [],
@@ -122,6 +124,142 @@ def _unpack_report(report_data: Dict[str, Any]) -> Dict[str, Any]:
         "src_counts": report_data.get("source_counts") or {},
         "tool_counts": endpoints.get("tool_counts") or {},
         "src_errors": endpoints.get("source_errors") or {},
+    }
+
+
+def _extract_recon_rows(recon: Dict[str, Any]) -> Dict[str, Any]:
+    """Build normalized rows from report['recon'] shared across CLI, HTML, DOCX, and PDF."""
+    whois = recon.get("whois") or {}
+    whois_meta = [
+        ("Domain", whois.get("domain") or "-"),
+        ("Source", whois.get("source") or "-"),
+        ("Registrar", whois.get("registrar") or "-"),
+        ("Registrant Org / Country", f"{whois.get('registrant_org') or '-'} / {whois.get('registrant_country') or '-'}"),
+        ("Creation Date", whois.get("creation_date") or "-"),
+        ("Updated Date", whois.get("updated_date") or "-"),
+        ("Expiration Date", f"{whois.get('expiration_date') or '-'} ({whois.get('days_until_expiry')}d left)" if whois.get("days_until_expiry") is not None else (whois.get("expiration_date") or "-")),
+        ("DNSSEC", whois.get("dnssec") or "-"),
+        ("Statuses", ", ".join(whois.get("statuses") or []) or "-"),
+        ("Name Servers", ", ".join(whois.get("name_servers") or []) or "-"),
+    ] if whois else []
+    whois_vulns = [
+        (v.get("severity", ""), v.get("check", ""), v.get("detail", ""))
+        for v in (whois.get("vulnerabilities") or [])
+    ]
+
+    dns_audit = recon.get("dns_mx_audit") or {}
+    dns_recs = dns_audit.get("records") or {}
+    dns_rows = [
+        (rtype, ", ".join(vals) if vals else "-")
+        for rtype, vals in dns_recs.items()
+    ]
+    mx_rows = [
+        (m.get("preference", ""), m.get("exchange", ""), ", ".join(m.get("ips") or []) or "UNRESOLVED")
+        for m in (dns_audit.get("mx_details") or [])
+    ]
+    dns_vulns = [
+        (v.get("severity", ""), v.get("check", ""), v.get("detail", ""))
+        for v in (dns_audit.get("vulnerabilities") or [])
+    ]
+
+    rev_rows = [
+        (
+            r.get("ip", ""),
+            r.get("ptr") or "-",
+            ", ".join(r.get("known_hosts") or []) or "-",
+            ", ".join(r.get("in_scope_domains") or []) or "-",
+            f"{r.get('external_count', 0)}: {', '.join((r.get('external_cohosted') or [])[:5])}" if r.get("external_count") else "0",
+            ", ".join(str(p) for p in (r.get("open_ports_passive") or [])) or "-",
+            ", ".join(r.get("cves") or []) or "-",
+            ", ".join(r.get("sources") or []) or "-",
+        )
+        for r in (recon.get("reverse_ip") or [])
+    ]
+
+    cloud_rows = [
+        (
+            c.get("provider", ""),
+            c.get("ip", ""),
+            ", ".join(c.get("hosts") or []) or "-",
+            ", ".join(str(p) for p in (c.get("ports") or [])) or "-",
+            ", ".join(c.get("cves") or []) or "-",
+            c.get("banner_info") or "-",
+        )
+        for c in (recon.get("shodan_censys_services") or [])
+    ]
+
+    email_rows = [
+        (e.get("email", ""), ", ".join(e.get("sources") or []), e.get("context") or "-")
+        for e in (recon.get("emails") or [])
+    ]
+
+    gh = recon.get("github_recon") or {}
+    gh_repos = [
+        (
+            rp.get("full_name", ""),
+            rp.get("language") or "-",
+            rp.get("stars", 0),
+            rp.get("discovery_source") or "-",
+            rp.get("html_url") or "",
+        )
+        for rp in (gh.get("repositories") or [])
+    ]
+    gh_secrets = [
+        (
+            sf.get("tool", ""),
+            sf.get("repository", ""),
+            sf.get("secret_type", ""),
+            "verified" if sf.get("verified") else "candidate",
+            sf.get("masked_value", ""),
+            sf.get("file") or "-",
+            sf.get("url") or "",
+        )
+        for sf in (gh.get("secret_findings") or [])
+    ]
+
+    mgmt_rows = [
+        (m.get("name", ""), m.get("title", ""), m.get("organization", ""), m.get("source_url", ""))
+        for m in (recon.get("senior_management") or [])
+    ]
+
+    pscan = recon.get("port_scan") or {}
+    port_rows = []
+    for s in pscan.get("scans") or []:
+        ip = s.get("ip", "")
+        hosts_s = ", ".join((s.get("hosts") or [])[:3]) or ip
+        scan_t = s.get("scan_type", "-sS")
+        if s.get("open_ports"):
+            for op in s["open_ports"]:
+                port_rows.append((
+                    ip,
+                    hosts_s,
+                    scan_t,
+                    f"{op.get('port')}/{op.get('protocol', 'tcp')}",
+                    op.get("state", "open"),
+                    op.get("service") or "-",
+                    op.get("version") or "-",
+                    op.get("scripts") or "-",
+                ))
+        elif s.get("error"):
+            port_rows.append((ip, hosts_s, scan_t, "-", "error", "-", s.get("error", ""), "-"))
+
+    return {
+        "whois_meta": whois_meta,
+        "whois_vulns": whois_vulns,
+        "dns_rows": dns_rows,
+        "mx_rows": mx_rows,
+        "dns_vulns": dns_vulns,
+        "rev_rows": rev_rows,
+        "cloud_rows": cloud_rows,
+        "email_rows": email_rows,
+        "gh_repos": gh_repos,
+        "gh_secrets": gh_secrets,
+        "gh_tools": gh.get("tools_used") or [],
+        "gh_orgs": [o.get("login", "") for o in (gh.get("organizations") or []) if o.get("login")],
+        "mgmt_rows": mgmt_rows,
+        "port_status": pscan.get("status") or "skipped",
+        "port_detail": pscan.get("detail") or "",
+        "port_rows": port_rows,
     }
 
 
@@ -193,6 +331,9 @@ def print_segmented_cli_report(
     missing_tools = tool_inv.get("missing") or []
     sens_findings = ctx["sens_findings"]
     js_secrets = ctx["js_secrets"]
+    file_paths = ctx["file_paths"]
+    recon = ctx["recon"]
+    r_ctx = _extract_recon_rows(recon)
     alive_rows = ctx["alive_rows"]
     js_rows = ctx["js_rows"]
     company_eps = ctx["company_eps"]
@@ -216,7 +357,12 @@ def print_segmented_cli_report(
         ("Probed Hosts", len(domain_hosts)),
         ("Subdomain Takeover Indicators", len(takeover)),
         ("Sensitive URL Findings", len(sens_findings)),
-        ("JS Secrets / Keys Found", len(js_secrets)),
+        ("JS / File Secrets Found", len(js_secrets)),
+        ("Leaked File Paths Found", len(file_paths)),
+        ("Surface-Web Emails", len(r_ctx["email_rows"])),
+        ("GitHub Repos / Secrets", f"{len(r_ctx['gh_repos'])} / {len(r_ctx['gh_secrets'])}"),
+        ("Senior Management Info", len(r_ctx["mgmt_rows"])),
+        ("Open Ports (Nmap)", sum(1 for r in r_ctx["port_rows"] if r[4] == "open")),
         ("Available External Tools", len(avail_tools)),
         ("Missing External Tools", len(missing_tools)),
         ("In-Scope Endpoints", summary.get("in_scope_endpoints", 0)),
@@ -370,13 +516,13 @@ def print_segmented_cli_report(
         empty_msg="  No contextual sensitive URLs flagged.",
     )
 
-    _print_cli_section("JAVASCRIPT SECRETS & KEYS (MASKED)", f"count={len(js_secrets)}")
+    _print_cli_section("JAVASCRIPT SECRETS & KEYS (MASKED) — ALL SCANNED FILES", f"secrets={len(js_secrets)}, file_paths={len(file_paths)}")
     _print_cli_table(
-        ["Severity", "Conf.", "Secret Type", "Masked Value", "Line", "JS URL", "Context Snippet"],
+        ["Severity", "File Type", "Secret Type", "Masked Value", "Line", "File URL", "Context Snippet"],
         [
             (
                 j.get("severity", ""),
-                j.get("confidence", ""),
+                j.get("file_type", "js"),
                 j.get("secret_type", ""),
                 j.get("masked_value", ""),
                 j.get("line_number", ""),
@@ -385,10 +531,92 @@ def print_segmented_cli_report(
             )
             for j in js_secrets
         ],
-        col_widths=(10, 8, 24, 18, 6, 32, 34),
+        col_widths=(10, 9, 24, 18, 6, 32, 33),
         tone_cols=(0, 1),
-        empty_msg="  No exposed API keys or secrets identified in scanned JS files.",
+        empty_msg="  No exposed API keys or secrets identified across scanned files.",
     )
+    if file_paths:
+        safe_print(COLORS.Style.BRIGHT + COLORS.Fore.CYAN + f"\n  [5B] Extracted Internal File Paths & References ({len(file_paths)})")
+        _print_cli_table(
+            ["Category", "Type", "Extracted File Path", "Line", "Source URL"],
+            [
+                (p.get("category", ""), p.get("file_type", ""), p.get("file_path", ""), p.get("line_number", ""), p.get("source_url", ""))
+                for p in file_paths[:100]
+            ],
+            col_widths=(22, 7, 36, 6, 38),
+            tone_cols=(0,),
+        )
+
+    if recon.get("enabled"):
+        _print_cli_section("PASSIVE OSINT & ACTIVE RECON SUITE")
+        if r_ctx["whois_meta"]:
+            safe_print(COLORS.Style.BRIGHT + COLORS.Fore.CYAN + "\n  [7A] WHOIS Lookup Results")
+            _print_cli_table(["WHOIS Field", "Value"], r_ctx["whois_meta"], col_widths=(26, 76), tone_cols=(0,))
+            if r_ctx["whois_vulns"]:
+                safe_print(COLORS.Style.BRIGHT + COLORS.Fore.RED + "  [7A-!] WHOIS Vulnerability & Risk Highlights")
+                _print_cli_table(["Severity", "Check", "Detail"], r_ctx["whois_vulns"], col_widths=(10, 30, 62), tone_cols=(0,))
+            else:
+                safe_print(COLORS.Fore.GREEN + "  [+] WHOIS checks: no immediate registrar/expiration issues flagged.")
+
+        if r_ctx["dns_rows"]:
+            safe_print(COLORS.Style.BRIGHT + COLORS.Fore.CYAN + "\n  [7B] DNS & MX Record Lookup")
+            _print_cli_table(["Type", "Records"], r_ctx["dns_rows"], col_widths=(10, 92), tone_cols=(0,))
+            if r_ctx["mx_rows"]:
+                _print_cli_table(["Pref", "Mail Exchange", "Resolved IP(s)"], r_ctx["mx_rows"], col_widths=(8, 44, 50), tone_cols=(2,))
+            if r_ctx["dns_vulns"]:
+                _print_cli_table(["Severity", "DNS/MX Risk", "Detail"], r_ctx["dns_vulns"], col_widths=(10, 30, 62), tone_cols=(0,))
+
+        if r_ctx["rev_rows"] or r_ctx["cloud_rows"]:
+            safe_print(COLORS.Style.BRIGHT + COLORS.Fore.CYAN + "\n  [7C] Reverse IP & Shodan / Censys Enumeration")
+            if r_ctx["rev_rows"]:
+                _print_cli_table(
+                    ["IP", "PTR", "Known Hosts", "Co-Hosted (Ext.)", "Ports (Passive)", "CVEs"],
+                    [(r[0], r[1], r[2], r[4], r[5], r[6]) for r in r_ctx["rev_rows"]],
+                    col_widths=(16, 20, 22, 20, 14, 14),
+                )
+            if r_ctx["cloud_rows"]:
+                _print_cli_table(
+                    ["Provider", "IP", "Ports", "CVEs", "Details"],
+                    [(c[0], c[1], c[3], c[4], c[5]) for c in r_ctx["cloud_rows"]],
+                    col_widths=(18, 16, 18, 22, 28),
+                    tone_cols=(0,),
+                )
+
+        safe_print(COLORS.Style.BRIGHT + COLORS.Fore.CYAN + f"\n  [7D] Surface-Web Email Addresses ({len(r_ctx['email_rows'])})")
+        _print_cli_table(
+            ["Email Address", "Discovered At (Source / URL)", "Context"],
+            r_ctx["email_rows"],
+            col_widths=(30, 44, 30),
+            empty_msg="  No surface-web emails discovered.",
+        )
+
+        safe_print(COLORS.Style.BRIGHT + COLORS.Fore.CYAN + f"\n  [7E] GitHub Recon (orgs={len(r_ctx['gh_orgs'])}, repos={len(r_ctx['gh_repos'])}, secrets={len(r_ctx['gh_secrets'])})")
+        if r_ctx["gh_repos"]:
+            _print_cli_table(["Repository", "Lang", "Stars", "Source", "URL"], r_ctx["gh_repos"], col_widths=(26, 12, 7, 18, 39))
+        _print_cli_table(
+            ["Tool", "Repository", "Secret Type", "Status", "Masked Value", "File"],
+            [(g[0], g[1], g[2], g[3], g[4], g[5]) for g in r_ctx["gh_secrets"]],
+            col_widths=(14, 22, 22, 11, 18, 17),
+            tone_cols=(2, 3),
+            empty_msg="  No secrets identified across discovered GitHub repositories.",
+        )
+
+        safe_print(COLORS.Style.BRIGHT + COLORS.Fore.CYAN + f"\n  [7F] Senior Management / Leadership Disclosures ({len(r_ctx['mgmt_rows'])})")
+        _print_cli_table(
+            ["Name", "Role / Title", "Organization", "Source URL"],
+            r_ctx["mgmt_rows"],
+            col_widths=(24, 28, 18, 34),
+            empty_msg="  No public senior management disclosures matched.",
+        )
+
+        safe_print(COLORS.Style.BRIGHT + COLORS.Fore.CYAN + f"\n  [7G] Nmap Active Port Scanning ({r_ctx['port_status']}: {r_ctx['port_detail']})")
+        _print_cli_table(
+            ["IP", "Host(s)", "Scan", "Port", "State", "Service", "Version", "Scripts"],
+            r_ctx["port_rows"],
+            col_widths=(15, 18, 10, 10, 7, 12, 18, 16),
+            tone_cols=(4,),
+            empty_msg=f"  {r_ctx['port_detail'] or 'No open ports reported.'}",
+        )
 
     if report_data.get("mode") in ("endpoints", "both"):
         _print_cli_section("ENDPOINT DISCOVERY & BREAKDOWN")
@@ -512,6 +740,9 @@ def render_html_report(report_data: Dict[str, Any]) -> str:
     missing_tools = tool_inv.get("missing") or []
     sens_findings = ctx["sens_findings"]
     js_secrets = ctx["js_secrets"]
+    file_paths = ctx["file_paths"]
+    recon = ctx["recon"]
+    r_ctx = _extract_recon_rows(recon)
     alive_rows = ctx["alive_rows"]
     js_rows = ctx["js_rows"]
     company_eps = ctx["company_eps"]
@@ -531,7 +762,11 @@ def render_html_report(report_data: Dict[str, Any]) -> str:
         ("Probed Hosts", len(domain_hosts), "kpi-info"),
         ("Takeover Alerts", len(takeover), "kpi-danger" if takeover else "kpi-good"),
         ("Sensitive Findings", len(sens_findings), "kpi-warn" if sens_findings else "kpi-info"),
-        ("JS Secrets / Keys", len(js_secrets), "kpi-danger" if js_secrets else "kpi-good"),
+        ("Secrets / Keys", len(js_secrets), "kpi-danger" if js_secrets else "kpi-good"),
+        ("Extracted File Paths", len(file_paths), "kpi-cyan"),
+        ("Emails Found", len(r_ctx["email_rows"]), "kpi-info"),
+        ("GitHub Secrets", len(r_ctx["gh_secrets"]), "kpi-danger" if r_ctx["gh_secrets"] else "kpi-good"),
+        ("Open Ports (Nmap)", sum(1 for r in r_ctx["port_rows"] if r[4] == "open"), "kpi-purple"),
         ("Missing Tools", len(missing_tools), "kpi-warn" if missing_tools else "kpi-good"),
         ("In-Scope Endpoints", summary.get("in_scope_endpoints", 0), "kpi-cyan"),
         ("Company Endpoints", len(company_eps), "kpi-purple"),
@@ -706,11 +941,12 @@ def render_html_report(report_data: Dict[str, Any]) -> str:
     )
 
     js_secrets_table = _html_table(
-        ["Severity", "Confidence", "Secret Type", "Masked Value", "Line", "HTTP", "JS URL", "Context Snippet", "Sources"],
+        ["Severity", "Confidence", "Type", "Secret Type", "Masked Value", "Line", "HTTP", "File URL", "Context Snippet", "Sources"],
         [
             (
                 j.get("severity", ""),
                 j.get("confidence", ""),
+                j.get("file_type", "js"),
                 j.get("secret_type", ""),
                 j.get("masked_value", ""),
                 j.get("line_number", ""),
@@ -721,10 +957,39 @@ def render_html_report(report_data: Dict[str, Any]) -> str:
             )
             for j in js_secrets
         ],
-        badge_cols=(0, 1, 5),
-        mono_cols=(3, 6, 7),
-        empty_msg="No exposed API keys or secrets detected in scanned JS files.",
+        badge_cols=(0, 1, 2, 6),
+        mono_cols=(4, 7, 8),
+        empty_msg="No exposed API keys or secrets detected across scanned files.",
     )
+    file_paths_table = _html_table(
+        ["Category", "File Type", "Extracted File Path", "Line", "Source URL", "Context Snippet"],
+        [
+            (
+                p.get("category", ""),
+                p.get("file_type", ""),
+                p.get("file_path", ""),
+                p.get("line_number", ""),
+                p.get("source_url", ""),
+                p.get("context_snippet", ""),
+            )
+            for p in file_paths
+        ],
+        badge_cols=(0, 1),
+        mono_cols=(2, 4, 5),
+        empty_msg="No leaked OS paths, source-map paths, or internal file paths extracted.",
+    )
+    whois_meta_table = _html_table(["WHOIS Field", "Value"], r_ctx["whois_meta"], badge_cols=(0,), mono_cols=(1,), empty_msg="WHOIS check not executed or no data.")
+    whois_vuln_table = _html_table(["Severity", "Vulnerability / Check", "Detail"], r_ctx["whois_vulns"], badge_cols=(0,), empty_msg="No WHOIS vulnerabilities highlighted.")
+    dns_rec_table = _html_table(["Record Type", "Values"], r_ctx["dns_rows"], badge_cols=(0,), mono_cols=(1,), empty_msg="DNS/MX posture audit not executed.")
+    mx_rec_table = _html_table(["Pref", "Mail Exchange", "Resolved IP(s)"], r_ctx["mx_rows"], badge_cols=(2,), mono_cols=(1, 2), empty_msg="No MX records found.")
+    dns_vuln_table = _html_table(["Severity", "DNS/MX Risk", "Detail"], r_ctx["dns_vulns"], badge_cols=(0,), empty_msg="No DNS/MX configuration weaknesses detected.")
+    rev_ip_table = _html_table(["IP", "PTR", "Known Hosts", "In-Scope", "Co-Hosted (External)", "Passive Ports", "CVEs", "Sources"], r_ctx["rev_rows"], mono_cols=(0, 1, 2, 5, 6), empty_msg="No Reverse IP enumeration records.")
+    shodan_censys_table = _html_table(["Provider", "IP", "Hosts", "Ports", "CVEs", "Banner / Metadata"], r_ctx["cloud_rows"], badge_cols=(0,), mono_cols=(1, 3, 4), empty_msg="No Shodan / Censys service entries.")
+    email_table = _html_table(["Email Address", "Discovered At (Source / URL)", "Context"], r_ctx["email_rows"], mono_cols=(0, 1), empty_msg="No surface-web emails scraped.")
+    gh_repo_table = _html_table(["Repository", "Language", "Stars", "Discovery Source", "URL"], r_ctx["gh_repos"], mono_cols=(0, 4), empty_msg="No company GitHub repositories found.")
+    gh_secret_table = _html_table(["Tool", "Repository", "Secret Type", "Status", "Masked Value", "File", "URL"], r_ctx["gh_secrets"], badge_cols=(0, 3), mono_cols=(1, 4, 5, 6), empty_msg="No GitHub repository secrets found.")
+    mgmt_table = _html_table(["Name", "Role / Title", "Organization", "Source URL"], r_ctx["mgmt_rows"], mono_cols=(3,), empty_msg="No public senior management info matched.")
+    nmap_table = _html_table(["IP", "Associated Host(s)", "Scan Mode", "Port", "State", "Service", "Version", "NSE Script Output"], r_ctx["port_rows"], badge_cols=(4,), mono_cols=(0, 1, 3, 6, 7), empty_msg=f"Nmap status: {r_ctx['port_status']} ({r_ctx['port_detail'] or 'no open ports'})")
 
     ep_stats_table = _html_table(
         ["Aggregation Metric", "Count"],
@@ -912,8 +1177,10 @@ h3 {{ margin: 18px 0 10px; font-size: 15px; color: #cbd5e1; }}
     <a href="#sec-subdomains">Domains &amp; Subdomains</a>
     <a href="#sec-takeover">Takeover Checks</a>
     <a href="#sec-sensitive">Sensitive URLs</a>
-    <a href="#sec-js-secrets">JS Secrets &amp; Keys</a>
+    <a href="#sec-js-secrets">Secrets &amp; Paths</a>
     <a href="#sec-endpoints">Endpoints</a>
+    <a href="#sec-recon">OSINT Recon</a>
+    <a href="#sec-ports">Nmap &amp; Services</a>
   </nav>
 
   <section id="sec-overview" class="kpi-grid">{kpi_html}</section>
@@ -958,8 +1225,11 @@ h3 {{ margin: 18px 0 10px; font-size: 15px; color: #cbd5e1; }}
   </section>
 
   <section id="sec-js-secrets" class="section accent-rose">
-    <div class="section-hdr"><h2>5. JavaScript Secrets &amp; Exposed Keys ({len(js_secrets)})</h2></div>
+    <div class="section-hdr"><h2>5. JavaScript Secrets &amp; Exposed Keys &amp; Extracted File Paths ({len(js_secrets)} secrets / {len(file_paths)} paths)</h2></div>
+    <h3>5.1 Secrets &amp; Keys Across All Potential Files ({len(js_secrets)})</h3>
     {js_secrets_table}
+    <h3>5.2 Extracted File Paths &amp; Internal Routes ({len(file_paths)})</h3>
+    {file_paths_table}
   </section>
 
   <section id="sec-endpoints" class="section accent-cyan">
@@ -977,6 +1247,38 @@ h3 {{ margin: 18px 0 10px; font-size: 15px; color: #cbd5e1; }}
     {company_ep_table}
     <h3>6.6 Out-of-Scope Excluded URLs ({len(excluded_eps)})</h3>
     {excluded_table}
+  </section>
+
+  <section id="sec-recon" class="section accent-violet">
+    <div class="section-hdr"><h2>7. Extended Passive OSINT &amp; Attribution Recon</h2></div>
+    <input class="filter-box" type="search" placeholder="Filter WHOIS, DNS, Emails, GitHub, Management..." oninput="filterSection(this, 'sec-recon')">
+    <h3>7.1 WHOIS / RDAP Lookup</h3>
+    {whois_meta_table}
+    <h3>7.2 WHOIS Vulnerability &amp; Risk Highlights ({len(r_ctx['whois_vulns'])})</h3>
+    {whois_vuln_table}
+    <h3>7.3 DNS &amp; MX Records</h3>
+    {dns_rec_table}
+    {mx_rec_table}
+    <h3>7.4 DNS / MX Configuration Risks ({len(r_ctx['dns_vulns'])})</h3>
+    {dns_vuln_table}
+    <h3>7.5 Surface-Web Scraped Emails &amp; Exact Source Attribution ({len(r_ctx['email_rows'])})</h3>
+    {email_table}
+    <h3>7.6 GitHub Recon — Discovered Repositories ({len(r_ctx['gh_repos'])})</h3>
+    {gh_repo_table}
+    <h3>7.7 GitHub Recon — Secret Findings ({len(r_ctx['gh_secrets'])})</h3>
+    {gh_secret_table}
+    <h3>7.8 Digital Media &amp; Public Senior Management Disclosures ({len(r_ctx['mgmt_rows'])})</h3>
+    {mgmt_table}
+  </section>
+
+  <section id="sec-ports" class="section accent-blue">
+    <div class="section-hdr"><h2>8. Reverse IP, Shodan / Censys &amp; Nmap Active Port Scanning</h2></div>
+    <h3>8.1 Reverse IP Enumeration ({len(r_ctx['rev_rows'])})</h3>
+    {rev_ip_table}
+    <h3>8.2 Shodan &amp; Censys Passive Service Enumeration ({len(r_ctx['cloud_rows'])})</h3>
+    {shodan_censys_table}
+    <h3>8.3 Nmap Port Scan (<code>-p- -sS -Pn -n --min-rate 140 --open -sVC</code>) ({len(r_ctx['port_rows'])})</h3>
+    {nmap_table}
   </section>
 
   <footer class="footer">
@@ -1135,6 +1437,9 @@ def build_docx_bytes(report_data: Dict[str, Any]) -> bytes:
     missing_tools = tool_inv.get("missing") or []
     sens_findings = ctx["sens_findings"]
     js_secrets = ctx["js_secrets"]
+    file_paths = ctx["file_paths"]
+    recon = ctx["recon"]
+    r_ctx = _extract_recon_rows(recon)
     alive_rows = ctx["alive_rows"]
     js_rows = ctx["js_rows"]
     company_eps = ctx["company_eps"]
@@ -1275,6 +1580,34 @@ def build_docx_bytes(report_data: Dict[str, Any]) -> bytes:
         )
     )
 
+    # Segment 7 & 8: Extended Passive OSINT Recon & Active Nmap Port Scanning
+    parts.append(_docx_section_header("7. Extended Passive OSINT & Attribution Recon", "#7C3AED"))
+    parts.append(_docx_sub_header("7.1 WHOIS Lookup & Vulnerability Highlights"))
+    parts.append(_docx_table(["WHOIS Field", "Value"], r_ctx["whois_meta"], col_widths_dxa=(3800, 11560), tone_cols=(0,), mono_cols=(1,), empty_msg="WHOIS lookup not run."))
+    parts.append(_docx_table(["Severity", "WHOIS Check", "Detail"], r_ctx["whois_vulns"], col_widths_dxa=(1400, 3600, 10360), tone_cols=(0,), empty_msg="No WHOIS vulnerabilities highlighted."))
+
+    parts.append(_docx_sub_header("7.2 DNS & MX Record Audit"))
+    parts.append(_docx_table(["Type", "Records"], r_ctx["dns_rows"], col_widths_dxa=(1800, 13560), tone_cols=(0,), mono_cols=(1,), empty_msg="DNS/MX audit not run."))
+    parts.append(_docx_table(["Severity", "DNS/MX Risk", "Detail"], r_ctx["dns_vulns"], col_widths_dxa=(1400, 3600, 10360), tone_cols=(0,), empty_msg="No DNS/MX configuration issues flagged."))
+
+    parts.append(_docx_sub_header(f"7.3 Surface-Web Scraped Emails ({len(r_ctx['email_rows'])})"))
+    parts.append(_docx_table(["Email Address", "Discovered At (Source / URL)", "Context"], r_ctx["email_rows"], col_widths_dxa=(4200, 6400, 4760), mono_cols=(0, 1), empty_msg="No emails discovered."))
+
+    parts.append(_docx_sub_header(f"7.4 GitHub Recon — Repositories ({len(r_ctx['gh_repos'])}) & Secrets ({len(r_ctx['gh_secrets'])})"))
+    parts.append(_docx_table(["Repository", "Lang", "Stars", "Discovery Source", "URL"], r_ctx["gh_repos"], col_widths_dxa=(3400, 1600, 1000, 2600, 6760), mono_cols=(0, 4), empty_msg="No GitHub repos discovered."))
+    parts.append(_docx_table(["Tool", "Repository", "Secret Type", "Status", "Masked Value", "File"], [(g[0], g[1], g[2], g[3], g[4], g[5]) for g in r_ctx["gh_secrets"]], col_widths_dxa=(2000, 3000, 3200, 1500, 2860, 2800), tone_cols=(0, 3), mono_cols=(1, 4, 5), empty_msg="No secrets discovered in GitHub repositories."))
+
+    parts.append(_docx_sub_header(f"7.5 Digital Media & Senior Management Disclosures ({len(r_ctx['mgmt_rows'])})"))
+    parts.append(_docx_table(["Name", "Title", "Organization", "Source URL"], r_ctx["mgmt_rows"], col_widths_dxa=(3200, 4000, 2800, 5360), mono_cols=(3,), empty_msg="No senior management entries matched."))
+
+    parts.append(_docx_section_header("8. Reverse IP, Shodan/Censys & Nmap Port Scanning", "#2563EB"))
+    parts.append(_docx_sub_header(f"8.1 Reverse IP Enumeration ({len(r_ctx['rev_rows'])})"))
+    parts.append(_docx_table(["IP", "PTR", "Known Hosts", "Co-Hosted (Ext.)", "Ports", "CVEs"], [(r[0], r[1], r[2], r[4], r[5], r[6]) for r in r_ctx["rev_rows"]], col_widths_dxa=(2100, 2800, 3200, 2800, 2200, 2260), mono_cols=(0, 1, 2, 4, 5), empty_msg="No Reverse IP records."))
+    parts.append(_docx_sub_header(f"8.2 Shodan & Censys Services ({len(r_ctx['cloud_rows'])})"))
+    parts.append(_docx_table(["Provider", "IP", "Hosts", "Ports", "CVEs", "Banner Info"], r_ctx["cloud_rows"], col_widths_dxa=(2200, 2000, 3000, 2200, 2500, 3460), tone_cols=(0,), mono_cols=(1, 3, 4), empty_msg="No Shodan/Censys services reported."))
+    parts.append(_docx_sub_header(f"8.3 Nmap Port Scan (-p- -sS -Pn -n --min-rate 140 --open -sVC) ({len(r_ctx['port_rows'])})"))
+    parts.append(_docx_table(["IP", "Host(s)", "Scan", "Port", "State", "Service", "Version", "Scripts"], r_ctx["port_rows"], col_widths_dxa=(1900, 2600, 1500, 1200, 900, 1700, 2760, 2800), tone_cols=(4,), mono_cols=(0, 1, 3, 6, 7), empty_msg=f"Nmap status: {r_ctx['port_status']} ({r_ctx['port_detail'] or 'no open ports'})"))
+
     parts.append(_docx_sub_header(f"2.3 Company-Associated Domains ({len(company_domains)})"))
     parts.append(
         _docx_table(
@@ -1383,15 +1716,15 @@ def build_docx_bytes(report_data: Dict[str, Any]) -> bytes:
         )
     )
 
-    # Segment 5: JavaScript Secrets & Keys
-    parts.append(_docx_section_header(f"5. JavaScript Secrets & Exposed Keys ({len(js_secrets)})", "#BE123C"))
+    # Segment 5: Multi-File Secrets, Keys & Extracted File Paths
+    parts.append(_docx_section_header(f"5. File & JavaScript Secrets, Keys & Extracted File Paths ({len(js_secrets)} / {len(file_paths)})", "#BE123C"))
     parts.append(
         _docx_table(
-            ["Severity", "Conf.", "Secret Type", "Masked Value", "Line", "JS URL", "Context Snippet"],
+            ["Severity", "Type", "Secret Type", "Masked Value", "Line", "File URL", "Context Snippet"],
             [
                 (
                     j.get("severity", ""),
-                    j.get("confidence", ""),
+                    j.get("file_type", "js"),
                     j.get("secret_type", ""),
                     j.get("masked_value", ""),
                     j.get("line_number", ""),
@@ -1400,10 +1733,24 @@ def build_docx_bytes(report_data: Dict[str, Any]) -> bytes:
                 )
                 for j in js_secrets
             ],
-            col_widths_dxa=(1200, 1000, 2600, 2100, 800, 3860, 3800),
+            col_widths_dxa=(1100, 900, 2500, 2100, 800, 3960, 4000),
             tone_cols=(0, 1),
             mono_cols=(3, 5, 6),
-            empty_msg="No exposed API keys or secrets detected in scanned JS files.",
+            empty_msg="No exposed API keys or secrets detected across scanned files.",
+        )
+    )
+    parts.append(_docx_sub_header(f"5.2 Extracted File Paths & Internal Routes ({len(file_paths)})"))
+    parts.append(
+        _docx_table(
+            ["Category", "Type", "Extracted File Path", "Line", "Source URL"],
+            [
+                (p.get("category", ""), p.get("file_type", ""), p.get("file_path", ""), p.get("line_number", ""), p.get("source_url", ""))
+                for p in file_paths[:500]
+            ],
+            col_widths_dxa=(2400, 900, 5660, 800, 5600),
+            tone_cols=(0, 1),
+            mono_cols=(2, 4),
+            empty_msg="No leaked OS/source/config file paths extracted.",
         )
     )
 
@@ -1469,6 +1816,34 @@ def build_docx_bytes(report_data: Dict[str, Any]) -> bytes:
             mono_cols=(0,),
         )
     )
+
+    # Segment 7 & 8: Extended Passive OSINT Recon & Active Nmap Port Scanning
+    parts.append(_docx_section_header("7. Extended Passive OSINT & Attribution Recon", "#7C3AED"))
+    parts.append(_docx_sub_header("7.1 WHOIS Lookup & Vulnerability Highlights"))
+    parts.append(_docx_table(["WHOIS Field", "Value"], r_ctx["whois_meta"], col_widths_dxa=(3800, 11560), tone_cols=(0,), mono_cols=(1,), empty_msg="WHOIS lookup not run."))
+    parts.append(_docx_table(["Severity", "WHOIS Check", "Detail"], r_ctx["whois_vulns"], col_widths_dxa=(1400, 3600, 10360), tone_cols=(0,), empty_msg="No WHOIS vulnerabilities highlighted."))
+
+    parts.append(_docx_sub_header("7.2 DNS & MX Record Audit"))
+    parts.append(_docx_table(["Type", "Records"], r_ctx["dns_rows"], col_widths_dxa=(1800, 13560), tone_cols=(0,), mono_cols=(1,), empty_msg="DNS/MX audit not run."))
+    parts.append(_docx_table(["Severity", "DNS/MX Risk", "Detail"], r_ctx["dns_vulns"], col_widths_dxa=(1400, 3600, 10360), tone_cols=(0,), empty_msg="No DNS/MX configuration issues flagged."))
+
+    parts.append(_docx_sub_header(f"7.3 Surface-Web Scraped Emails ({len(r_ctx['email_rows'])})"))
+    parts.append(_docx_table(["Email Address", "Discovered At (Source / URL)", "Context"], r_ctx["email_rows"], col_widths_dxa=(4200, 6400, 4760), mono_cols=(0, 1), empty_msg="No emails discovered."))
+
+    parts.append(_docx_sub_header(f"7.4 GitHub Recon — Repositories ({len(r_ctx['gh_repos'])}) & Secrets ({len(r_ctx['gh_secrets'])})"))
+    parts.append(_docx_table(["Repository", "Lang", "Stars", "Discovery Source", "URL"], r_ctx["gh_repos"], col_widths_dxa=(3400, 1600, 1000, 2600, 6760), mono_cols=(0, 4), empty_msg="No GitHub repos discovered."))
+    parts.append(_docx_table(["Tool", "Repository", "Secret Type", "Status", "Masked Value", "File"], [(g[0], g[1], g[2], g[3], g[4], g[5]) for g in r_ctx["gh_secrets"]], col_widths_dxa=(2000, 3000, 3200, 1500, 2860, 2800), tone_cols=(0, 3), mono_cols=(1, 4, 5), empty_msg="No secrets discovered in GitHub repositories."))
+
+    parts.append(_docx_sub_header(f"7.5 Digital Media & Senior Management Disclosures ({len(r_ctx['mgmt_rows'])})"))
+    parts.append(_docx_table(["Name", "Title", "Organization", "Source URL"], r_ctx["mgmt_rows"], col_widths_dxa=(3200, 4000, 2800, 5360), mono_cols=(3,), empty_msg="No senior management entries matched."))
+
+    parts.append(_docx_section_header("8. Reverse IP, Shodan/Censys & Nmap Port Scanning", "#2563EB"))
+    parts.append(_docx_sub_header(f"8.1 Reverse IP Enumeration ({len(r_ctx['rev_rows'])})"))
+    parts.append(_docx_table(["IP", "PTR", "Known Hosts", "Co-Hosted (Ext.)", "Ports", "CVEs"], [(r[0], r[1], r[2], r[4], r[5], r[6]) for r in r_ctx["rev_rows"]], col_widths_dxa=(2100, 2800, 3200, 2800, 2200, 2260), mono_cols=(0, 1, 2, 4, 5), empty_msg="No Reverse IP records."))
+    parts.append(_docx_sub_header(f"8.2 Shodan & Censys Services ({len(r_ctx['cloud_rows'])})"))
+    parts.append(_docx_table(["Provider", "IP", "Hosts", "Ports", "CVEs", "Banner Info"], r_ctx["cloud_rows"], col_widths_dxa=(2200, 2000, 3000, 2200, 2500, 3460), tone_cols=(0,), mono_cols=(1, 3, 4), empty_msg="No Shodan/Censys services reported."))
+    parts.append(_docx_sub_header(f"8.3 Nmap Port Scan (-p- -sS -Pn -n --min-rate 140 --open -sVC) ({len(r_ctx['port_rows'])})"))
+    parts.append(_docx_table(["IP", "Host(s)", "Scan", "Port", "State", "Service", "Version", "Scripts"], r_ctx["port_rows"], col_widths_dxa=(1900, 2600, 1500, 1200, 900, 1700, 2760, 2800), tone_cols=(4,), mono_cols=(0, 1, 3, 6, 7), empty_msg=f"Nmap status: {r_ctx['port_status']} ({r_ctx['port_detail'] or 'no open ports'})"))
 
     body_xml = "".join(parts)
     document_xml = (
@@ -1798,6 +2173,9 @@ def build_pdf_bytes(report_data: Dict[str, Any]) -> bytes:
     missing_tools = tool_inv.get("missing") or []
     sens_findings = ctx["sens_findings"]
     js_secrets = ctx["js_secrets"]
+    file_paths = ctx["file_paths"]
+    recon = ctx["recon"]
+    r_ctx = _extract_recon_rows(recon)
     alive_rows = ctx["alive_rows"]
     js_rows = ctx["js_rows"]
     company_eps = ctx["company_eps"]
@@ -1997,14 +2375,14 @@ def build_pdf_bytes(report_data: Dict[str, Any]) -> bytes:
         empty_msg="No sensitive URLs identified.",
     )
 
-    # Segment 5: JavaScript Secrets & Keys
-    pdf.draw_section_banner(f"5. JavaScript Secrets & Exposed Keys ({len(js_secrets)})", _SECTION_COLORS["rose"][1])
+    # Segment 5: File & JavaScript Secrets, Keys & Extracted File Paths
+    pdf.draw_section_banner(f"5. Secrets, Keys & Extracted File Paths ({len(js_secrets)} / {len(file_paths)})", _SECTION_COLORS["rose"][1])
     pdf.draw_table(
-        ["Severity", "Conf.", "Secret Type", "Masked Value", "Line", "JS URL", "Context Snippet"],
+        ["Severity", "Type", "Secret Type", "Masked Value", "Line", "File URL", "Context Snippet"],
         [
             (
                 j.get("severity", ""),
-                j.get("confidence", ""),
+                j.get("file_type", "js"),
                 j.get("secret_type", ""),
                 j.get("masked_value", ""),
                 j.get("line_number", ""),
@@ -2013,10 +2391,22 @@ def build_pdf_bytes(report_data: Dict[str, Any]) -> bytes:
             )
             for j in js_secrets
         ],
-        col_widths=(56.0, 48.0, 125.0, 105.0, 36.0, 208.0, 200.0),
+        col_widths=(54.0, 42.0, 122.0, 102.0, 34.0, 214.0, 210.0),
         tone_cols=(0, 1),
         mono_cols=(3, 5, 6),
-        empty_msg="No exposed API keys or secrets detected in scanned JS files.",
+        empty_msg="No exposed API keys or secrets detected across scanned files.",
+    )
+    pdf.draw_sub_heading(f"5.2 Extracted Internal File Paths & Routes ({len(file_paths)})")
+    pdf.draw_table(
+        ["Category", "Type", "Extracted File Path", "Line", "Source URL"],
+        [
+            (p.get("category", ""), p.get("file_type", ""), p.get("file_path", ""), p.get("line_number", ""), p.get("source_url", ""))
+            for p in file_paths[:400]
+        ],
+        col_widths=(125.0, 48.0, 275.0, 40.0, 290.0),
+        tone_cols=(0, 1),
+        mono_cols=(2, 4),
+        empty_msg="No internal/OS/config file paths extracted.",
     )
 
     # Segment 6: Endpoints
@@ -2072,6 +2462,34 @@ def build_pdf_bytes(report_data: Dict[str, Any]) -> bytes:
         tone_cols=(1, 2),
         mono_cols=(0,),
     )
+
+    # Segments 7 & 8: Passive OSINT & Nmap Port Scanning
+    pdf.draw_section_banner("7. Extended Passive OSINT & Attribution Recon", _SECTION_COLORS["violet"][1])
+    pdf.draw_sub_heading("7.1 WHOIS Lookup & Highlighted Risks")
+    pdf.draw_table(["WHOIS Field", "Value"], r_ctx["whois_meta"], col_widths=(180.0, 598.0), tone_cols=(0,), mono_cols=(1,), empty_msg="WHOIS check not executed.")
+    pdf.draw_table(["Severity", "WHOIS Check", "Detail"], r_ctx["whois_vulns"], col_widths=(72.0, 190.0, 516.0), tone_cols=(0,), empty_msg="No WHOIS vulnerabilities highlighted.")
+
+    pdf.draw_sub_heading("7.2 DNS & MX Record Audit")
+    pdf.draw_table(["Type", "Records"], r_ctx["dns_rows"], col_widths=(88.0, 690.0), tone_cols=(0,), mono_cols=(1,), empty_msg="DNS/MX audit not executed.")
+    pdf.draw_table(["Severity", "DNS/MX Risk", "Detail"], r_ctx["dns_vulns"], col_widths=(72.0, 190.0, 516.0), tone_cols=(0,), empty_msg="No DNS/MX configuration risks flagged.")
+
+    pdf.draw_sub_heading(f"7.3 Surface-Web Scraped Emails ({len(r_ctx['email_rows'])})")
+    pdf.draw_table(["Email Address", "Discovered At (Source / URL)", "Context"], r_ctx["email_rows"], col_widths=(210.0, 320.0, 248.0), mono_cols=(0, 1), empty_msg="No surface-web emails scraped.")
+
+    pdf.draw_sub_heading(f"7.4 GitHub Recon — Repos ({len(r_ctx['gh_repos'])}) & Secrets ({len(r_ctx['gh_secrets'])})")
+    pdf.draw_table(["Repository", "Lang", "Stars", "Discovery Source", "URL"], r_ctx["gh_repos"], col_widths=(170.0, 80.0, 48.0, 130.0, 350.0), mono_cols=(0, 4), empty_msg="No company GitHub repositories found.")
+    pdf.draw_table(["Tool", "Repository", "Secret Type", "Status", "Masked Value", "File"], [(g[0], g[1], g[2], g[3], g[4], g[5]) for g in r_ctx["gh_secrets"]], col_widths=(95.0, 155.0, 165.0, 80.0, 145.0, 138.0), tone_cols=(0, 3), mono_cols=(1, 4, 5), empty_msg="No GitHub repository secrets discovered.")
+
+    pdf.draw_sub_heading(f"7.5 Senior Management Disclosures ({len(r_ctx['mgmt_rows'])})")
+    pdf.draw_table(["Name", "Role / Title", "Organization", "Source URL"], r_ctx["mgmt_rows"], col_widths=(160.0, 210.0, 130.0, 278.0), mono_cols=(3,), empty_msg="No public senior management entries matched.")
+
+    pdf.draw_section_banner("8. Reverse IP, Shodan/Censys & Nmap Port Scanning", _SECTION_COLORS["blue"][1])
+    pdf.draw_sub_heading(f"8.1 Reverse IP & Shodan/Censys Services ({len(r_ctx['rev_rows'])} / {len(r_ctx['cloud_rows'])})")
+    pdf.draw_table(["IP", "PTR", "Known Hosts", "Co-Hosted", "Passive Ports", "CVEs"], [(r[0], r[1], r[2], r[4], r[5], r[6]) for r in r_ctx["rev_rows"]], col_widths=(105.0, 140.0, 165.0, 140.0, 110.0, 118.0), mono_cols=(0, 1, 2, 4, 5), empty_msg="No Reverse IP records.")
+    pdf.draw_table(["Provider", "IP", "Hosts", "Ports", "CVEs", "Banner Info"], r_ctx["cloud_rows"], col_widths=(110.0, 100.0, 150.0, 110.0, 128.0, 180.0), tone_cols=(0,), mono_cols=(1, 3, 4), empty_msg="No Shodan / Censys service entries.")
+
+    pdf.draw_sub_heading(f"8.2 Nmap Port Scan (-p- -sS -Pn -n --min-rate 140 --open -sVC) ({len(r_ctx['port_rows'])})")
+    pdf.draw_table(["IP", "Host(s)", "Scan", "Port", "State", "Service", "Version", "Scripts"], r_ctx["port_rows"], col_widths=(98.0, 132.0, 75.0, 62.0, 46.0, 86.0, 138.0, 141.0), tone_cols=(4,), mono_cols=(0, 1, 3, 6, 7), empty_msg=f"Nmap status: {r_ctx['port_status']} ({r_ctx['port_detail'] or 'no open ports'})")
     return pdf.to_bytes()
 
 

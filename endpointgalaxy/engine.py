@@ -50,6 +50,7 @@ from .endpoints import (
 from .models import (
     DnsStatus,
     DomainRecord,
+    ExtractedFilePathFinding,
     JsSecretFinding,
     RejectedCandidate,
     ScopeType,
@@ -58,8 +59,9 @@ from .models import (
     ValidationCategory,
 )
 from .crawler import crawl_live_host
-from .js_secrets import scan_js_secrets
+from .js_secrets import scan_js_secrets, scan_potential_files
 from .preflight import print_preflight_summary, run_preflight
+from .recon import run_comprehensive_recon
 from .reporting import print_segmented_cli_report, write_all_reports
 from .takeover import scan_takeover_candidates
 from .tool_health import TOOL_SPECS, check_single_tool
@@ -645,7 +647,7 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
             logger=logger,
         )
     else:
-        # Endpoints-only mode: run company discovery if --company is set so Wayback/archive covers verified company domains too
+        # Endpoints-only mode with --company: run company discovery + default active subdomain brute forcing + DNS verify
         if company:
             logger.info(f"\n[Company Domain Lookup] Discovering assets for '{company}'...", COLORS.Fore.MAGENTA)
             timeout_v = float(getattr(args, "timeout", 12.0) or 12.0)
@@ -658,6 +660,21 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
                 collector.add_candidates("shodan/org", fetch_shodan_org(company, api_keys["shodan"], timeout=max(timeout_v, 25.0), retries=retries_v, logger=logger), from_company_source=True)
             if api_keys.get("censys_id") and api_keys.get("censys_secret"):
                 collector.add_candidates("censys/org", fetch_censys_org(company, api_keys["censys_id"], api_keys["censys_secret"], timeout=max(timeout_v, 25.0), retries=retries_v, logger=logger), from_company_source=True)
+            if not getattr(args, "no_bruteforce", False):
+                wordlist = list(BUILTIN_WORDLIST)
+                wl_path = getattr(args, "wordlist", "")
+                if wl_path and os.path.isfile(wl_path):
+                    with open(wl_path, "r", encoding="utf-8", errors="ignore") as fh:
+                        wordlist = list(dict.fromkeys(wordlist + [line.strip() for line in fh if line.strip()]))
+                bf = bruteforce_subdomains(
+                    domain,
+                    wordlist,
+                    resolver=resolver,
+                    resolvers_list=custom_resolvers or None,
+                    allow_external_tools=not getattr(args, "no_external_tools", False),
+                    logger=logger,
+                )
+                collector.add_candidates("bruteforce", bf)
         classify_records_with_dns(collector, args, resolver, detector, logger=logger)
 
     # ── Subdomain Takeover Detection (non-destructive) ────────────────────────
@@ -685,6 +702,8 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
     sensitive_out: List[str] = []
     sensitive_findings: List[SensitiveFinding] = []
     js_secret_findings: List[JsSecretFinding] = []
+    file_path_findings: List[ExtractedFilePathFinding] = []
+    crawler_text_cache: Dict[str, Tuple[int, str, str]] = {}
     alive_lines: List[str] = []
     alive_detailed_rows: List[Dict[str, Any]] = []
     domain_hosts_rows: List[Dict[str, Any]] = []
@@ -834,6 +853,9 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
                             aggregator.records[cu].probe_status = "tested"
                     for ju, jdata in (meta.get("fetched_js_bodies") or {}).items():
                         crawler_js_cache[ju] = jdata
+                        crawler_text_cache.setdefault(ju, jdata)
+                    for tu, tdata in (meta.get("fetched_text_bodies") or {}).items():
+                        crawler_text_cache[tu] = tdata
                 except Exception as exc:
                     logger.debug(f"[LiveCrawler] error crawling {sub}: {exc}")
 
@@ -945,21 +967,46 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
 
         endpoint_stats = aggregator.build_summary_stats(sensitive_findings)
 
-        # Read discovered in-scope .js files to identify exposed keys/secrets (strictly masked)
+        # Scan ALL potential readable files (JS, HTML, JSON, YAML, XML, ENV, config, maps, txt) for secrets & file paths
         if (
             not getattr(args, "no_js_secrets", False)
             and not getattr(args, "no_http_probe", False)
             and not getattr(args, "offline", False)
         ):
-            js_secret_findings = scan_js_secrets(
+            combined_prefetched = dict(crawler_text_cache)
+            combined_prefetched.update(crawler_js_cache)
+            js_secret_findings, file_path_findings = scan_potential_files(
                 list(aggregator.records.values()),
-                max_files=int(getattr(args, "js_max_files", 100) or 100),
+                max_files=int(getattr(args, "js_max_files", 150) or 150),
                 threads=args.threads,
                 timeout=min(float(args.timeout), 10.0),
-                prefetched_js=crawler_js_cache,
+                prefetched_bodies=combined_prefetched,
                 quiet=getattr(args, "quiet", False),
                 logger=logger,
             )
+
+    # Comprehensive passive OSINT & active Nmap recon when --company or --mode both is enabled
+    recon_data: Dict[str, Any] = {}
+    if (args.mode == "both" or bool(company)) and not getattr(args, "no_recon", False):
+        resolved_host_ips: Dict[str, List[str]] = {
+            r.domain: list(r.resolved_ips)
+            for r in collector.records.values()
+            if r.category == ValidationCategory.VALID_RESOLVED
+            and r.resolved_ips
+            and (is_in_scope(r.domain, domain) or (r.scope == ScopeType.COMPANY_ASSET and not getattr(args, "strict_scope", False)))
+        }
+        all_discovered_urls = list(aggregator.all_eligible_urls()) if aggregator else []
+        recon_data = run_comprehensive_recon(
+            domain,
+            company=company,
+            args=args,
+            api_keys=api_keys,
+            host_ips=resolved_host_ips,
+            crawled_bodies=crawler_text_cache,
+            crawled_urls=all_discovered_urls,
+            resolver=resolver,
+            logger=logger,
+        )
 
     # Ensure confidences are finalized across all collected domain records
     sorted_records = sorted(collector.records.values(), key=lambda x: x.domain)
@@ -1000,7 +1047,15 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
             "excluded_endpoints": len(excluded_endpoints),
             "sensitive_files": len(sensitive_out),
             "js_secrets": len(js_secret_findings),
+            "file_paths_extracted": len(file_path_findings),
             "takeover_findings": len(takeover_findings),
+            "emails_found": len(recon_data.get("emails") or []),
+            "github_repos": len((recon_data.get("github_recon") or {}).get("repositories") or []),
+            "github_secrets": len((recon_data.get("github_recon") or {}).get("secret_findings") or []),
+            "open_ports": sum(
+                len(s.get("open_ports") or [])
+                for s in ((recon_data.get("port_scan") or {}).get("scans") or [])
+            ),
             "available_tools": len(available_tools),
             "missing_tools": len(missing_tools),
             **({"endpoint_stats": endpoint_stats} if endpoint_stats else {}),
@@ -1014,6 +1069,7 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
         "domain_hosts": domain_hosts_rows,
         "company_domains": company_domains_list,
         "takeover_findings": [f.to_dict() for f in takeover_findings],
+        "recon": recon_data,
         "subdomains": {
             ValidationCategory.VALID_RESOLVED: [r.to_dict() for r in sorted_records if r.category == ValidationCategory.VALID_RESOLVED],
             ValidationCategory.VALID_UNRESOLVED: [r.to_dict() for r in sorted_records if r.category == ValidationCategory.VALID_UNRESOLVED],
@@ -1030,6 +1086,7 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
             "alive_detailed": alive_detailed_rows,
             "javascript_urls": js_rows,
             "js_secrets": [f.to_dict() for f in js_secret_findings],
+            "file_paths": [p.to_dict() for p in file_path_findings],
             "tool_counts": dict(tool_counts),
             "source_errors": dict(aggregator.source_errors) if aggregator else {},
             "detailed": [r.to_dict() for r in sorted(aggregator.records.values(), key=lambda x: x.url)] if aggregator else [],

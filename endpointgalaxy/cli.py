@@ -108,7 +108,7 @@ Environment variables:
   SHODAN_API_KEY, SECURITYTRAILS_API_KEY, VIRUSTOTAL_API_KEY,
   FULLHUNT_API_KEY, BINARYEDGE_API_KEY, CHAOS_API_KEY, CENSYS_API_ID,
   CENSYS_API_SECRET, ZOOMEYE_API_KEY, OTX_API_KEY, URLSCAN_API_KEY,
-  LEAKIX_API_KEY, IPINFO_TOKEN"""
+  LEAKIX_API_KEY, IPINFO_TOKEN, GITHUB_TOKEN, HUNTER_API_KEY"""
 
     parser = argparse.ArgumentParser(
         prog=prog_name,
@@ -162,8 +162,18 @@ Environment variables:
         "--company",
         default="",
         metavar="NAME",
-        help="Organization name for reverse WHOIS, CT org, Shodan/Censys org",
+        help="Organization name for full OSINT recon, company assets, WHOIS/GitHub/email/port scan",
     )
+    g_company.add_argument("--no-recon", action="store_true", help="Skip automatic extended OSINT/port-scan suite in --company / --mode both")
+    g_company.add_argument("--no-whois", action="store_true", help="Skip WHOIS / RDAP lookup and registrar vulnerability audit")
+    g_company.add_argument("--no-dns-audit", action="store_true", help="Skip DNS/MX/SPF/DMARC/CAA posture audit")
+    g_company.add_argument("--no-reverse-ip", action="store_true", help="Skip Reverse IP & Shodan/Censys service enumeration")
+    g_company.add_argument("--no-emails", action="store_true", help="Skip multi-source surface-web email scraping")
+    g_company.add_argument("--no-github-recon", action="store_true", help="Skip GitHub repo discovery and TruffleHog/GitLeaks secret recon")
+    g_company.add_argument("--no-management", action="store_true", help="Skip public digital media senior management scraping")
+    g_company.add_argument("--no-port-scan", action="store_true", help="Skip Nmap port scanning on resolving hosts")
+    g_company.add_argument("--nmap-max-hosts", type=int, default=5, metavar="N", help="Max unique resolving IPs for Nmap port scan (default: 5)")
+    g_company.add_argument("--nmap-timeout", type=int, default=300, metavar="SECS", help="Per-host Nmap timeout in seconds (default: 300)")
 
     # 5. DNS Options
     g_dns = parser.add_argument_group("5. DNS Options")
@@ -188,8 +198,8 @@ Environment variables:
     g_ep.add_argument("--no-crawl", action="store_true", help="Skip built-in PathPlunderer-style live page crawling")
     g_ep.add_argument("--crawl-depth", type=int, default=3, metavar="N", help="Max recursive depth for live page crawling (default: 3)")
     g_ep.add_argument("--crawl-max-pages", type=int, default=120, metavar="N", help="Max pages crawled per live host (default: 120)")
-    g_ep.add_argument("--no-js-secrets", action="store_true", help="Skip reading .js files for exposed keys/secrets")
-    g_ep.add_argument("--js-max-files", type=int, default=100, metavar="N", help="Max in-scope .js files to scan for secrets (default: 100)")
+    g_ep.add_argument("--no-js-secrets", "--no-file-secrets", dest="no_js_secrets", action="store_true", help="Skip scanning potential files (JS/HTML/JSON/YAML/ENV/XML/config) for secrets & file paths")
+    g_ep.add_argument("--js-max-files", "--max-secret-files", dest="js_max_files", type=int, default=150, metavar="N", help="Max potential files to scan for secrets & file paths (default: 150)")
 
     # 7. HTTP Probing
     g_http = parser.add_argument_group("7. HTTP Probing")
@@ -211,6 +221,8 @@ Environment variables:
     g_api.add_argument("--zoomeye-key", default="", metavar="KEY", help="ZoomEye API key (env: ZOOMEYE_API_KEY)")
     g_api.add_argument("--leakix-key", default="", metavar="KEY", help="LeakIX API key (env: LEAKIX_API_KEY)")
     g_api.add_argument("--ipinfo-token", default="", metavar="TOKEN", help="IPinfo token for ASN lookup (env: IPINFO_TOKEN)")
+    g_api.add_argument("--github-token", default="", metavar="TOKEN", help="GitHub Personal Access Token for GitHub Recon (env: GITHUB_TOKEN)")
+    g_api.add_argument("--hunter-key", default="", metavar="KEY", help="Hunter.io API key for surface-web email discovery (env: HUNTER_API_KEY)")
 
     # 9. Performance and Timeouts
     g_perf = parser.add_argument_group("9. Performance and Timeouts")
@@ -329,6 +341,10 @@ def _validate_numeric_args(parser: argparse.ArgumentParser, args: argparse.Names
         parser.error("--crawl-depth must be >= 1")
     if getattr(args, "crawl_max_pages", 120) < 1:
         parser.error("--crawl-max-pages must be >= 1")
+    if getattr(args, "nmap_max_hosts", 5) < 1:
+        parser.error("--nmap-max-hosts must be >= 1")
+    if getattr(args, "nmap_timeout", 300) < 5:
+        parser.error("--nmap-timeout must be >= 5")
 
 
 def _check_runtime_scan_dependencies() -> List[str]:

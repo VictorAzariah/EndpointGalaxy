@@ -14,7 +14,7 @@
 [![Python](https://img.shields.io/badge/Python-3.9%2B-blue?style=flat-square&logo=python)](https://python.org)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-purple?style=flat-square)](https://github.com/VictorAzariah/EndpointGalaxy)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-4.5.0-orange?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-4.6.0-orange?style=flat-square)](CHANGELOG.md)
 
 </div>
 
@@ -57,8 +57,17 @@ It combines **15+ passive intelligence sources**, organization-name discovery, m
 - **403 & error-host resilience**: passive/archive discovery continues cleanly even when live targets return `401`, `403`, `404`, `429`, `5xx`, timeouts, or TLS errors
 - **Non-destructive subdomain takeover checks**: correlates dangling `CNAME` records and provider fingerprints (`potential` to `manually_verified`), suppressing generic 404/NXDOMAIN false positives
 - **Context-aware sensitive URL classification**: structural scoring over path segments, extensions, filenames, and query parameter metadata instead of noisy substring matching
-- **JavaScript secret & key scanner**: safely streams in-scope `.js` assets (skipping vendor libs & HTML error pages) to detect exposed cloud/API keys, tokens, webhooks, and DB credentials using regex + Shannon entropy with strict value masking
-- **API credential preflight & tool health**: `--preflight` safely validates configured keys before scanning; `--check-tools` audits 18 external binaries plus Common Crawl and Wayback APIs; scan startup lists both available and missing external tools
+- **Multi-file secret, credential & file-path extraction (`--no-js-secrets` / `--no-file-secrets`, `--js-max-files` / `--max-secret-files`)**: scans ALL potential fetched text files (JS, HTML, JSON, `.env`, YAML, XML, `.map`, INI, properties, config, SQL, logs, txt — skipping binary/vendor assets and HTML error pages) to detect exposed cloud/API keys, DB credentials, tokens, OS file paths, source-map paths, config refs, and internal API routes with strict value masking
+- **Full OSINT & Nmap Recon Suite (enabled automatically with `--company` or `--mode both`)**:
+  - **WHOIS / RDAP Lookup & Risk Audit**: checks expiry window, registrar transfer lock (`clientTransferProhibited`), DNSSEC, risky EPP statuses, exposed contacts, and dangling NS hostnames
+  - **DNS & MX Lookup Audit**: queries `A`, `AAAA`, `NS`, `MX`, `TXT`, `DMARC`, `CAA`, `SOA`, highlighting permissive SPF (`+all`), missing/weak DMARC, dangling MX targets, and missing CAA
+  - **Reverse IP & Shodan / Censys Enumeration**: resolves PTR records, HackerTarget co-hosted domains, free Shodan InternetDB ports/CVEs, and optional Shodan/Censys API services
+  - **Multi-source Surface-Web Email Scraping**: collects emails from live pages, WHOIS, `theHarvester`, Hunter.io, OpenPGP keyserver, and GitHub commits **with exact discovery source/URL attribution**
+  - **GitHub Recon**: discovers company orgs & repositories and hunts secrets via `trufflehog`, `gitleaks`, `gitdorker` (`gitdocker` alias), and native GitHub API inspection
+  - **Digital Media Senior Management Disclosures**: parses public corporate leadership/team pages, JSON-LD `Person` schemas, public Wikipedia entries, and GitHub org profiles
+  - **Active Nmap Port Scanning**: runs `nmap -p- -sS -Pn -n --min-rate 140 <host> --open -sVC` across unique resolving IPs (with automatic `-sT` fallback if raw-socket/Npcap privileges are unavailable)
+- **Curated 1,441-word active DNS brute-force wordlist**: enabled by default in `--mode both` and `--company` modes
+- **API credential preflight & tool health**: `--preflight` safely validates configured keys before scanning; `--check-tools` audits 23 external binaries plus Common Crawl and Wayback APIs; scan startup lists both available and missing external tools
 
 ---
 
@@ -67,7 +76,7 @@ It combines **15+ passive intelligence sources**, organization-name discovery, m
 - **Python**: 3.9 or higher (tested on 3.9–3.13)
 - **Operating Systems**: Windows 10 / 11, Kali Linux, Ubuntu, Debian, and other standard Linux distributions
 - **Python packages**: `httpx`, `tldextract`, `idna`, `colorama`, `dnspython`, `requests`
-- **Optional external tools**: `subfinder`, `amass`, `assetfinder`, `findomain`, `dnsx`, `puredns`, `shuffledns`, `massdns`, `waybackurls`, `gau`, `gospider`, `hakrawler`, `katana`, `dnsgen`, `altdns`, `theHarvester`, `dig` (core scans run without any external tools installed)
+- **Optional external tools**: `subfinder`, `amass`, `assetfinder`, `findomain`, `dnsx`, `puredns`, `shuffledns`, `massdns`, `waybackurls`, `gau`, `gospider`, `hakrawler`, `katana`, `dnsgen`, `altdns`, `theHarvester`, `nmap`, `trufflehog`, `gitleaks`, `gitdorker`, `whois`, `dig` (core scans run without any external tools installed)
 
 ---
 
@@ -210,14 +219,24 @@ endpointgalaxy example.com --company "Acme Corp" \
 ### 4. Company and Organization Discovery
 | Option | Description |
 |---|---|
-| `--company NAME` | Organization name for reverse WHOIS, CT org, Shodan/Censys org |
+| `--company NAME` | Organization name for full OSINT recon, company assets, WHOIS/GitHub/email/port scan |
+| `--no-recon` | Skip automatic extended OSINT/port-scan suite in `--company` / `--mode both` |
+| `--no-whois` | Skip WHOIS / RDAP lookup and registrar vulnerability audit |
+| `--no-dns-audit` | Skip DNS/MX/SPF/DMARC/CAA posture audit |
+| `--no-reverse-ip` | Skip Reverse IP & Shodan/Censys service enumeration |
+| `--no-emails` | Skip multi-source surface-web email scraping |
+| `--no-github-recon` | Skip GitHub repo discovery and TruffleHog/GitLeaks secret recon |
+| `--no-management` | Skip public digital media senior management scraping |
+| `--no-port-scan` | Skip Nmap port scanning on resolving hosts |
+| `--nmap-max-hosts N` | Max unique resolving IPs for Nmap port scan (default: `5`) |
+| `--nmap-timeout SECS` | Per-host Nmap timeout in seconds (default: `300`) |
 
 ### 5. DNS Options
 | Option | Description |
 |---|---|
 | `--no-zone-transfer` | Skip DNS zone transfer (AXFR) checks |
 | `--no-bruteforce` | Skip DNS brute-force discovery |
-| `--wordlist PATH` | Custom wordlist merged with built-in 488-word list |
+| `--wordlist PATH` | Custom wordlist merged with built-in 1441-word list |
 | `--no-permutations` | Skip subdomain permutation scanning |
 | `--no-asn` | Skip ASN enrichment and Amass ASN enumeration |
 | `--no-takeover` | Skip non-destructive subdomain takeover checks |
@@ -237,8 +256,8 @@ endpointgalaxy example.com --company "Acme Corp" \
 | `--no-crawl` | Skip built-in PathPlunderer-style live page crawling |
 | `--crawl-depth N` | Max recursive depth for live page crawling (default: `3`) |
 | `--crawl-max-pages N` | Max pages crawled per live host (default: `120`) |
-| `--no-js-secrets` | Skip reading `.js` files for exposed keys/secrets |
-| `--js-max-files N` | Max in-scope `.js` files to scan for secrets (default: `100`) |
+| `--no-js-secrets`, `--no-file-secrets` | Skip scanning potential files (JS/HTML/JSON/YAML/ENV/XML/config) for secrets & file paths |
+| `--js-max-files N`, `--max-secret-files N` | Max potential files to scan for secrets & file paths (default: `150`) |
 
 ### 7. HTTP Probing
 | Option | Description |
@@ -262,6 +281,8 @@ endpointgalaxy example.com --company "Acme Corp" \
 | `--zoomeye-key KEY` | `ZOOMEYE_API_KEY` | ZoomEye |
 | `--leakix-key KEY` | `LEAKIX_API_KEY` | LeakIX |
 | `--ipinfo-token TOKEN` | `IPINFO_TOKEN` | IPinfo ASN lookup |
+| `--github-token TOKEN` | `GITHUB_TOKEN` | GitHub Personal Access Token |
+| `--hunter-key KEY` | `HUNTER_API_KEY` | Hunter.io email discovery |
 
 ### 9. Performance and Timeouts
 | Option | Description |

@@ -86,6 +86,16 @@ def test_all_cli_options_parse_correctly():
         "--no-findomain",
         "--no-passive-apis",
         "--company", "Acme Corp",
+        "--no-recon",
+        "--no-whois",
+        "--no-dns-audit",
+        "--no-reverse-ip",
+        "--no-emails",
+        "--no-github-recon",
+        "--no-management",
+        "--no-port-scan",
+        "--nmap-max-hosts", "8",
+        "--nmap-timeout", "180",
         "--no-zone-transfer",
         "--no-bruteforce",
         "--wordlist", "wl.txt",
@@ -121,6 +131,8 @@ def test_all_cli_options_parse_correctly():
         "--zoomeye-key", "k11",
         "--leakix-key", "k12",
         "--ipinfo-token", "k13",
+        "--github-token", "k14",
+        "--hunter-key", "k15",
         "--threads", "15",
         "--domain-concurrency", "8",
         "--timeout", "9.5",
@@ -152,6 +164,16 @@ def test_all_cli_options_parse_correctly():
     assert args.crawl_max_pages == 250
     assert args.no_js_secrets is True
     assert args.js_max_files == 42
+    assert args.no_recon is True
+    assert args.no_whois is True
+    assert args.no_dns_audit is True
+    assert args.no_reverse_ip is True
+    assert args.no_emails is True
+    assert args.no_github_recon is True
+    assert args.no_management is True
+    assert args.no_port_scan is True
+    assert args.nmap_max_hosts == 8
+    assert args.nmap_timeout == 180
     assert args.dnsx_verify is True
     assert args.no_dns_verify is True
     assert args.otx_limit == 50
@@ -181,6 +203,8 @@ def test_all_cli_options_parse_correctly():
     ["example.com", "--js-max-files", "0"],
     ["example.com", "--crawl-depth", "0"],
     ["example.com", "--crawl-max-pages", "0"],
+    ["example.com", "--nmap-max-hosts", "0"],
+    ["example.com", "--nmap-timeout", "2"],
 ])
 def test_invalid_cli_arguments_fail_cleanly(bad_argv):
     with pytest.raises(SystemExit) as exc:
@@ -194,4 +218,4 @@ def test_legacy_endpoint_galaxy_exports_remain_available():
     assert callable(endpoint_galaxy.run_subdomain_discovery)
     assert callable(endpoint_galaxy.fetch_crtsh)
     assert callable(endpoint_galaxy.main)
-    assert len(endpoint_galaxy.BUILTIN_WORDLIST) > 400
+    assert len(endpoint_galaxy.BUILTIN_WORDLIST) >= 600

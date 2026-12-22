@@ -372,6 +372,7 @@ class LivePageCrawler:
         self.discovered_urls: Dict[str, str] = {}  # url -> discovery_source
         self.http_statuses: Dict[str, int] = {}
         self.fetched_js_bodies: Dict[str, Tuple[int, str, str]] = {}
+        self.fetched_text_bodies: Dict[str, Tuple[int, str, str]] = {}
 
     def _record_discovery(self, url: str, source: str) -> None:
         with self._lock:
@@ -472,10 +473,13 @@ class LivePageCrawler:
         if any(ct.startswith(p) for p in _BINARY_MIME_PREFIXES):
             return
 
-        # Cache fetched JS contents so JS secret scanner can analyze without re-fetching
+        # Cache fetched text/JS contents (up to 150 readable payloads <= 512 KiB) so multi-file secret & path scanners reuse them
         if ext in (".js", ".mjs", ".cjs"):
             with self._lock:
                 self.fetched_js_bodies[task.url] = (sc, ct, body)
+        with self._lock:
+            if len(self.fetched_text_bodies) < 150 and len(body) <= 512 * 1024:
+                self.fetched_text_bodies[task.url] = (sc, ct, body)
 
         with self._lock:
             if task.url in self._parsed_urls:
@@ -560,6 +564,7 @@ class LivePageCrawler:
                 "requests_issued": self._requests_issued,
                 "http_statuses": dict(self.http_statuses),
                 "fetched_js_bodies": dict(self.fetched_js_bodies),
+                "fetched_text_bodies": dict(self.fetched_text_bodies),
             },
         )
 
