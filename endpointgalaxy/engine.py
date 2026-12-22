@@ -389,8 +389,20 @@ def run_subdomain_discovery(
             collector.add_candidates("fullhunt", fetch_fullhunt(domain, api_keys["fullhunt"], timeout=max(timeout, 20.0), retries=retries, logger=logger))
         if api_keys.get("binaryedge"):
             collector.add_candidates("binaryedge", fetch_binaryedge(domain, api_keys["binaryedge"], timeout=max(timeout, 20.0), retries=retries, logger=logger))
-        if api_keys.get("censys_id") and api_keys.get("censys_secret"):
-            collector.add_candidates("censys", fetch_censys_subdomains(domain, api_keys["censys_id"], api_keys["censys_secret"], timeout=max(timeout, 25.0), retries=retries, logger=logger))
+        if api_keys.get("censys_token") or (api_keys.get("censys_id") and api_keys.get("censys_secret")):
+            collector.add_candidates(
+                "censys",
+                fetch_censys_subdomains(
+                    domain,
+                    api_keys.get("censys_id", ""),
+                    api_keys.get("censys_secret", ""),
+                    api_token=api_keys.get("censys_token", ""),
+                    org_id=api_keys.get("censys_org_id", ""),
+                    timeout=max(timeout, 25.0),
+                    retries=retries,
+                    logger=logger,
+                ),
+            )
         if api_keys.get("chaos"):
             collector.add_candidates("chaos", fetch_chaos(domain, api_keys["chaos"], timeout=max(timeout, 20.0), retries=retries, logger=logger))
         if api_keys.get("zoomeye"):
@@ -426,10 +438,19 @@ def run_subdomain_discovery(
                     fetch_shodan_org(company, api_keys["shodan"], timeout=max(timeout, 25.0), retries=retries, logger=logger),
                     from_company_source=True,
                 )
-            if api_keys.get("censys_id") and api_keys.get("censys_secret"):
+            if api_keys.get("censys_token") or (api_keys.get("censys_id") and api_keys.get("censys_secret")):
                 collector.add_candidates(
                     "censys/org",
-                    fetch_censys_org(company, api_keys["censys_id"], api_keys["censys_secret"], timeout=max(timeout, 25.0), retries=retries, logger=logger),
+                    fetch_censys_org(
+                        company,
+                        api_keys.get("censys_id", ""),
+                        api_keys.get("censys_secret", ""),
+                        api_token=api_keys.get("censys_token", ""),
+                        org_id=api_keys.get("censys_org_id", ""),
+                        timeout=max(timeout, 25.0),
+                        retries=retries,
+                        logger=logger,
+                    ),
                     from_company_source=True,
                 )
         else:

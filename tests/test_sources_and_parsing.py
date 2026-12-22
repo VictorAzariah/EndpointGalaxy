@@ -106,6 +106,41 @@ def test_api_key_sources_reject_invalid_and_out_of_scope(monkeypatch):
     assert passive_sources.fetch_zoomeye("example.com", "k") == ["ze.example.com"]
 
 
+def test_censys_v3_pat_subdomains_and_org_search(monkeypatch):
+    fake_pat = "censys_" + "UnitTestPatToken99999"
+    fake_org = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    calls = []
+
+    def fake_v3(method, url, headers=None, params=None, json_body=None, **kw):
+        calls.append((method, url, dict(headers or {}), params, json_body))
+        return _FakeResponse(
+            200,
+            json_data={
+                "result": {
+                    "hits": [
+                        {"webproperty_v1": {"resource": {"webproperty_id": "app.example.com:443", "hostname": "app.example.com"}}},
+                        {"certificate_v1": {"resource": {"names": ["*.api.example.com", "evil.org"]}}},
+                        {"host_v1": {"resource": {"dns": {"names": ["portal.example.com"]}}}},
+                    ]
+                }
+            },
+        )
+
+    monkeypatch.setattr(passive_sources, "http_request_with_retry", fake_v3)
+    monkeypatch.setattr(company_discovery, "http_request_with_retry", fake_v3)
+    subs = passive_sources.fetch_censys_subdomains("example.com", api_token=fake_pat, org_id=fake_org)
+    assert subs == ["api.example.com", "app.example.com", "portal.example.com"]
+    assert calls[0][1] == "https://api.platform.censys.io/v3/global/search/query"
+    assert calls[0][2]["Authorization"] == f"Bearer {fake_pat}"
+    assert calls[0][2]["X-Organization-ID"] == fake_org
+    assert calls[0][3] == {"organization_id": fake_org}
+
+    org_domains = company_discovery.fetch_censys_org("Acme Corp", api_token=fake_pat, org_id=fake_org)
+    assert "app.example.com" in org_domains
+    assert "api.example.com" in org_domains
+    assert "web.cert.parsed.subject.organization" in calls[-1][4]["query"]
+
+
 def test_company_discovery_filters_filenames_and_parses_harvester(monkeypatch, tmp_path):
     html = "<table><tr><td>acme-corp.net</td><td>readme.md</td><td>viewdns.info</td><td>bad/path</td></tr></table>"
     monkeypatch.setattr(

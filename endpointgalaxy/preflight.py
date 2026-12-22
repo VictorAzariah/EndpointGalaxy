@@ -105,7 +105,7 @@ def run_preflight(
 
     # 1. Single-key integrations
     for key_name, (_, env_var, label) in API_KEY_DEFINITIONS.items():
-        if key_name in ("censys_id", "censys_secret"):
+        if key_name in ("censys_token", "censys_org_id", "censys_id", "censys_secret"):
             continue
         raw_val = (api_keys.get(key_name) or "").strip()
         if key_name in disabled:
@@ -195,28 +195,76 @@ def run_preflight(
             enabled_for_scan=keep_enabled,
         ))
 
-    # 2. Paired Censys ID + Secret validation
+    # 2. Censys credentials validation (Platform v3 PAT preferred; legacy v2 ID+Secret fallback)
+    ctok = (api_keys.get("censys_token") or "").strip()
+    corg = (api_keys.get("censys_org_id") or "").strip()
     cid = (api_keys.get("censys_id") or "").strip()
     csec = (api_keys.get("censys_secret") or "").strip()
-    if not cid and not csec:
+    if ctok:
+        if not _is_plausible_key_format(ctok):
+            results.append(ApiPreflightResult(
+                key_name="censys",
+                service="Censys Platform (PAT)",
+                env_var="CENSYS_API_TOKEN",
+                masked_key=mask_secret(ctok),
+                status="Invalid",
+                detail="PAT contains whitespace or fails minimum length/character format check",
+                enabled_for_scan=False,
+            ))
+            effective_keys["censys_token"] = ""
+        elif offline:
+            results.append(ApiPreflightResult(
+                key_name="censys",
+                service="Censys Platform (PAT)",
+                env_var="CENSYS_API_TOKEN",
+                masked_key=mask_secret(ctok),
+                status="Unable to verify",
+                detail="skipped remote verification (--offline); format looks plausible",
+                enabled_for_scan=True,
+            ))
+        else:
+            c_headers: Dict[str, str] = {
+                "User-Agent": "EndpointGalaxy-Preflight/4.11",
+                "Authorization": f"Bearer {ctok}",
+                "Accept": "application/json",
+            }
+            if corg:
+                c_url = f"https://api.platform.censys.io/v3/accounts/organizations/{corg}/credits"
+                c_headers["X-Organization-ID"] = corg
+            else:
+                c_url = "https://api.platform.censys.io/v3/accounts/users/credits"
+            code, body, err = probe("GET", c_url, headers=c_headers, timeout=timeout)
+            status, detail, keep_enabled = _classify_http_auth_response(code, body, err)
+            if not keep_enabled:
+                effective_keys["censys_token"] = ""
+            results.append(ApiPreflightResult(
+                key_name="censys",
+                service="Censys Platform (PAT)",
+                env_var="CENSYS_API_TOKEN" + (" / CENSYS_ORG_ID" if corg else ""),
+                masked_key=mask_secret(ctok),
+                status=status,
+                detail=detail,
+                enabled_for_scan=keep_enabled,
+            ))
+    elif not cid and not csec:
         results.append(ApiPreflightResult(
             key_name="censys",
-            service="Censys",
-            env_var="CENSYS_API_ID / CENSYS_API_SECRET",
+            service="Censys Platform (PAT)",
+            env_var="CENSYS_API_TOKEN",
             masked_key="",
             status="Missing",
-            detail="not configured",
+            detail="not configured (CENSYS_API_TOKEN)",
             enabled_for_scan=False,
         ))
     elif bool(cid) != bool(csec):
         missing_part = "CENSYS_API_SECRET" if cid else "CENSYS_API_ID"
         results.append(ApiPreflightResult(
             key_name="censys",
-            service="Censys",
+            service="Censys (legacy v2)",
             env_var="CENSYS_API_ID / CENSYS_API_SECRET",
             masked_key=mask_secret(cid or csec),
             status="Invalid",
-            detail=f"incomplete Censys credentials ({missing_part} is missing)",
+            detail=f"incomplete legacy Censys credentials ({missing_part} missing; prefer CENSYS_API_TOKEN PAT)",
             enabled_for_scan=False,
         ))
         effective_keys["censys_id"] = ""
@@ -224,11 +272,11 @@ def run_preflight(
     elif not (_is_plausible_key_format(cid) and _is_plausible_key_format(csec)):
         results.append(ApiPreflightResult(
             key_name="censys",
-            service="Censys",
+            service="Censys (legacy v2)",
             env_var="CENSYS_API_ID / CENSYS_API_SECRET",
             masked_key=mask_secret(cid),
             status="Invalid",
-            detail="Censys ID or secret format is invalid",
+            detail="legacy Censys ID or secret format is invalid (prefer CENSYS_API_TOKEN PAT)",
             enabled_for_scan=False,
         ))
         effective_keys["censys_id"] = ""
@@ -236,7 +284,7 @@ def run_preflight(
     elif offline:
         results.append(ApiPreflightResult(
             key_name="censys",
-            service="Censys",
+            service="Censys (legacy v2)",
             env_var="CENSYS_API_ID / CENSYS_API_SECRET",
             masked_key=mask_secret(cid),
             status="Unable to verify",
@@ -247,7 +295,7 @@ def run_preflight(
         code, body, err = probe(
             "GET",
             "https://search.censys.io/api/v1/account",
-            headers={"User-Agent": "EndpointGalaxy-Preflight/4.2"},
+            headers={"User-Agent": "EndpointGalaxy-Preflight/4.11"},
             auth=(cid, csec),
             timeout=timeout,
         )
@@ -257,11 +305,11 @@ def run_preflight(
             effective_keys["censys_secret"] = ""
         results.append(ApiPreflightResult(
             key_name="censys",
-            service="Censys",
+            service="Censys (legacy v2)",
             env_var="CENSYS_API_ID / CENSYS_API_SECRET",
             masked_key=mask_secret(cid),
             status=status,
-            detail=detail,
+            detail=f"{detail} (legacy v2; migrate to CENSYS_API_TOKEN PAT)",
             enabled_for_scan=keep_enabled,
         ))
 

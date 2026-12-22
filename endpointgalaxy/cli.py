@@ -106,9 +106,9 @@ def build_parser(prog: Optional[str] = None) -> argparse.ArgumentParser:
 
 Environment variables:
   SHODAN_API_KEY, SECURITYTRAILS_API_KEY, VIRUSTOTAL_API_KEY,
-  FULLHUNT_API_KEY, BINARYEDGE_API_KEY, CHAOS_API_KEY, CENSYS_API_ID,
-  CENSYS_API_SECRET, ZOOMEYE_API_KEY, OTX_API_KEY, URLSCAN_API_KEY,
-  LEAKIX_API_KEY, IPINFO_TOKEN, GITHUB_TOKEN, HUNTER_API_KEY"""
+  FULLHUNT_API_KEY, BINARYEDGE_API_KEY, CHAOS_API_KEY, CENSYS_API_TOKEN,
+  CENSYS_ORG_ID, ZOOMEYE_API_KEY, OTX_API_KEY, URLSCAN_API_KEY,
+  LEAKIX_API_KEY, IPINFO_TOKEN, GITHUB_TOKEN, GITLAB_TOKEN, HUNTER_API_KEY"""
 
     parser = argparse.ArgumentParser(
         prog=prog_name,
@@ -221,8 +221,10 @@ Environment variables:
     g_api.add_argument("--fullhunt-key", default="", metavar="KEY", help="FullHunt.io API key (env: FULLHUNT_API_KEY)")
     g_api.add_argument("--binaryedge-key", default="", metavar="KEY", help="BinaryEdge API key (env: BINARYEDGE_API_KEY)")
     g_api.add_argument("--chaos-key", default="", metavar="KEY", help="ProjectDiscovery Chaos key (env: CHAOS_API_KEY)")
-    g_api.add_argument("--censys-id", default="", metavar="ID", help="Censys API ID (env: CENSYS_API_ID)")
-    g_api.add_argument("--censys-secret", default="", metavar="SECRET", help="Censys API secret (env: CENSYS_API_SECRET)")
+    g_api.add_argument("--censys-token", default="", metavar="PAT", help="Censys Platform v3 Personal Access Token (env: CENSYS_API_TOKEN / CENSYS_PAT)")
+    g_api.add_argument("--censys-org-id", default="", metavar="UUID", help="Optional Censys Organization ID for Starter/Enterprise PAT credits (env: CENSYS_ORG_ID)")
+    g_api.add_argument("--censys-id", default="", metavar="ID", help="Legacy Censys v2 API ID (deprecated; prefer --censys-token)")
+    g_api.add_argument("--censys-secret", default="", metavar="SECRET", help="Legacy Censys v2 API secret (deprecated; prefer --censys-token)")
     g_api.add_argument("--zoomeye-key", default="", metavar="KEY", help="ZoomEye API key (env: ZOOMEYE_API_KEY)")
     g_api.add_argument("--leakix-key", default="", metavar="KEY", help="LeakIX API key (env: LEAKIX_API_KEY)")
     g_api.add_argument("--ipinfo-token", default="", metavar="TOKEN", help="IPinfo token for ASN lookup (env: IPINFO_TOKEN)")

@@ -14,7 +14,7 @@
 [![Python](https://img.shields.io/badge/Python-3.9%2B-blue?style=flat-square&logo=python)](https://python.org)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-purple?style=flat-square)](https://github.com/VictorAzariah/EndpointGalaxy)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-4.10.0-orange?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-4.11.0-orange?style=flat-square)](CHANGELOG.md)
 
 </div>
 
@@ -185,7 +185,7 @@ endpointgalaxy example.com --company "Acme Corp" \
     --securitytrails-key YOUR_KEY \
     --virustotal-key YOUR_KEY \
     --chaos-key YOUR_KEY \
-    --censys-id YOUR_ID --censys-secret YOUR_SECRET
+    --censys-token YOUR_PAT --censys-org-id YOUR_ORG_UUID
 ```
 
 ---
@@ -283,8 +283,10 @@ endpointgalaxy example.com --company "Acme Corp" \
 | `--fullhunt-key KEY` | `FULLHUNT_API_KEY` | FullHunt.io |
 | `--binaryedge-key KEY` | `BINARYEDGE_API_KEY` | BinaryEdge |
 | `--chaos-key KEY` | `CHAOS_API_KEY` | ProjectDiscovery Chaos |
-| `--censys-id ID` | `CENSYS_API_ID` | Censys API ID |
-| `--censys-secret SECRET` | `CENSYS_API_SECRET` | Censys API Secret |
+| `--censys-token PAT` | `CENSYS_API_TOKEN` / `CENSYS_PAT` | Censys Platform v3 Personal Access Token |
+| `--censys-org-id UUID` | `CENSYS_ORG_ID` | Optional Censys Organization ID (Starter/Enterprise credits) |
+| `--censys-id ID` | `CENSYS_API_ID` | Legacy Censys v2 API ID (deprecated; prefer `--censys-token`) |
+| `--censys-secret SECRET` | `CENSYS_API_SECRET` | Legacy Censys v2 API Secret (deprecated; prefer `--censys-token`) |
 | `--zoomeye-key KEY` | `ZOOMEYE_API_KEY` | ZoomEye |
 | `--leakix-key KEY` | `LEAKIX_API_KEY` | LeakIX |
 | `--ipinfo-token TOKEN` | `IPINFO_TOKEN` | IPinfo ASN lookup |

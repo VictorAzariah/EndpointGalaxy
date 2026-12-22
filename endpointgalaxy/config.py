@@ -46,8 +46,10 @@ API_KEY_DEFINITIONS: Dict[str, Tuple[str, str, str]] = {
     "fullhunt": ("--fullhunt-key", "FULLHUNT_API_KEY", "FullHunt.io"),
     "binaryedge": ("--binaryedge-key", "BINARYEDGE_API_KEY", "BinaryEdge"),
     "chaos": ("--chaos-key", "CHAOS_API_KEY", "ProjectDiscovery Chaos"),
-    "censys_id": ("--censys-id", "CENSYS_API_ID", "Censys API ID"),
-    "censys_secret": ("--censys-secret", "CENSYS_API_SECRET", "Censys API Secret"),
+    "censys_token": ("--censys-token", "CENSYS_API_TOKEN", "Censys Platform PAT"),
+    "censys_org_id": ("--censys-org-id", "CENSYS_ORG_ID", "Censys Organization ID"),
+    "censys_id": ("--censys-id", "CENSYS_API_ID", "Censys API ID (legacy v2)"),
+    "censys_secret": ("--censys-secret", "CENSYS_API_SECRET", "Censys API Secret (legacy v2)"),
     "zoomeye": ("--zoomeye-key", "ZOOMEYE_API_KEY", "ZoomEye"),
     "leakix": ("--leakix-key", "LEAKIX_API_KEY", "LeakIX"),
     "ipinfo": ("--ipinfo-token", "IPINFO_TOKEN", "IPinfo"),
@@ -277,6 +279,8 @@ def resolve_api_keys(args) -> Dict[str, str]:
         "fullhunt": "fullhunt_key",
         "binaryedge": "binaryedge_key",
         "chaos": "chaos_key",
+        "censys_token": "censys_token",
+        "censys_org_id": "censys_org_id",
         "censys_id": "censys_id",
         "censys_secret": "censys_secret",
         "zoomeye": "zoomeye_key",
@@ -291,6 +295,10 @@ def resolve_api_keys(args) -> Dict[str, str]:
         attr_name = attr_map[key_name]
         cli_val = getattr(args, attr_name, "") if args is not None else ""
         keys[key_name] = (cli_val or os.getenv(env_name, "") or "").strip()
+    if not keys.get("censys_token"):
+        keys["censys_token"] = (os.getenv("CENSYS_PAT", "") or os.getenv("CENSYS_PERSONAL_ACCESS_TOKEN", "")).strip()
+    if not keys.get("censys_org_id"):
+        keys["censys_org_id"] = (os.getenv("CENSYS_ORGANIZATION_ID", "") or "").strip()
     return keys
 
 

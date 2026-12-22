@@ -4,6 +4,14 @@ All notable changes to EndpointGalaxy (`endpointgalaxy`) are documented in this 
 
 The format follows [Semantic Versioning](https://semver.org/).
 
+## [4.11.0] - 2026-12-23
+
+### Changed
+- **Censys Platform API v3 Personal Access Token (PAT) Support (`config.py`, `cli.py`, `preflight.py`, `passive_sources.py`, `company_discovery.py`, `recon.py`, `engine.py`)**:
+  - Migrated Censys authentication and endpoints from legacy v1/v2 Basic Auth (`CENSYS_API_ID` / `CENSYS_API_SECRET`) to Censys Platform API v3 Bearer PAT (`--censys-token` / `CENSYS_API_TOKEN`, with `CENSYS_PAT` and `CENSYS_PERSONAL_ACCESS_TOKEN` env fallbacks) and optional `--censys-org-id` / `CENSYS_ORG_ID` (`X-Organization-ID` header + `?organization_id=`).
+  - Updated subdomain search and organization search to `POST https://api.platform.censys.io/v3/global/search/query` (parsing `webproperty_v1`, `certificate_v1`, and `host_v1` hits with CenQL queries), host lookup to `GET https://api.platform.censys.io/v3/global/asset/host/{ip}`, and preflight validation to zero-credit `GET /v3/accounts/organizations/{org_id}/credits` (or `/v3/accounts/users/credits` when no Org ID is set).
+  - Kept `--censys-id` / `--censys-secret` as deprecated legacy fallbacks when no PAT is supplied.
+
 ## [4.10.0] - 2026-12-22
 
 ### Added

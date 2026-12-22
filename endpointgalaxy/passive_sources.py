@@ -627,20 +627,95 @@ def fetch_binaryedge(
     return sorted(hosts)
 
 
+def _extract_censys_v3_hostnames(hit: object) -> List[str]:
+    """Extract candidate domain names/SANs/hostnames from a Censys Platform v3 search hit."""
+    if not isinstance(hit, dict):
+        return []
+    found: List[str] = []
+    # Unwrap possible v3 resource wrappers cleanly
+    containers: List[dict] = [hit]
+    for wrap_key in ("webproperty_v1", "certificate_v1", "host_v1", "web_property", "certificate", "host", "resource"):
+        sub = hit.get(wrap_key)
+        if isinstance(sub, dict):
+            containers.append(sub)
+            inner = sub.get("resource")
+            if isinstance(inner, dict):
+                containers.append(inner)
+    for obj in containers:
+        if isinstance(obj.get("names"), list):
+            found.extend(str(x) for x in obj["names"] if x)
+        for field in ("hostname", "host_id"):
+            val = obj.get(field)
+            if isinstance(val, str) and val.strip():
+                found.append(val.strip())
+        wp_id = obj.get("webproperty_id")
+        if isinstance(wp_id, str) and wp_id.strip():
+            found.append(wp_id.split(":", 1)[0].strip())
+        dns_obj = obj.get("dns")
+        if isinstance(dns_obj, dict):
+            for k in ("names", "reverse_dns"):
+                v = dns_obj.get(k)
+                if isinstance(v, list):
+                    found.extend(str(x) for x in v if x)
+                elif isinstance(v, dict) and isinstance(v.get("names"), list):
+                    found.extend(str(x) for x in v["names"] if x)
+        cert_obj = obj.get("cert")
+        if isinstance(cert_obj, dict) and isinstance(cert_obj.get("names"), list):
+            found.extend(str(x) for x in cert_obj["names"] if x)
+    return found
+
+
 def fetch_censys_subdomains(
     domain: str,
-    censys_id: str,
-    censys_secret: str,
+    censys_id: str = "",
+    censys_secret: str = "",
     *,
+    api_token: str = "",
+    org_id: str = "",
     timeout: float = 25.0,
     retries: int = 2,
     logger: Optional[DiagnosticLogger] = None,
 ) -> List[str]:
-    """Censys certificates search for subdomains."""
-    if not censys_id or not censys_secret:
+    """Censys Platform v3 PAT search (preferred) with legacy v2 ID/Secret fallback."""
+    pat = (api_token or "").strip()
+    oid = (org_id or "").strip()
+    if not pat and (not censys_id or not censys_secret):
         return []
     hosts: Set[str] = set()
     try:
+        if pat:
+            headers = {
+                "Authorization": f"Bearer {pat}",
+                "Accept": "application/json",
+            }
+            params: Dict[str, str] = {}
+            if oid:
+                headers["X-Organization-ID"] = oid
+                params["organization_id"] = oid
+            r = http_request_with_retry(
+                "POST",
+                "https://api.platform.censys.io/v3/global/search/query",
+                headers=headers,
+                params=params or None,
+                json_body={"query": f'web.cert.names: "{domain}" or web.hostname: "{domain}"', "page_size": 100},
+                timeout=timeout,
+                retries=retries,
+                logger=logger,
+                source_name="Censys/v3",
+            )
+            if not r or r.status_code != 200:
+                if r is not None:
+                    print(COLORS.Fore.YELLOW + f"    [Censys/v3] HTTP {r.status_code}")
+                return []
+            data = _safe_json(r, "Censys/v3", logger)
+            if isinstance(data, dict):
+                hits = (data.get("result") or {}).get("hits") or []
+                for hit in hits:
+                    for h in _parse_ct_names(_extract_censys_v3_hostnames(hit), domain, enforce_scope=True):
+                        hosts.add(h)
+            print(COLORS.Fore.CYAN + f"    [Censys/v3] {len(hosts)} subdomains")
+            return sorted(hosts)
+
         r = http_request_with_retry(
             "POST",
             "https://search.censys.io/api/v2/certificates/search",

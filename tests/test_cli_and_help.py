@@ -130,6 +130,8 @@ def test_all_cli_options_parse_correctly():
         "--fullhunt-key", "k6",
         "--binaryedge-key", "k7",
         "--chaos-key", "k8",
+        "--censys-token", "censys_pat_val",
+        "--censys-org-id", "11111111-2222-3333-4444-555555555555",
         "--censys-id", "k9",
         "--censys-secret", "k10",
         "--zoomeye-key", "k11",
@@ -186,6 +188,8 @@ def test_all_cli_options_parse_correctly():
     assert args.dnsx_verify is True
     assert args.no_dns_verify is True
     assert args.otx_limit == 50
+    assert args.censys_token == "censys_pat_val"
+    assert args.censys_org_id == "11111111-2222-3333-4444-555555555555"
     assert args.threads == 15
     assert args.timeout == 9.5
     assert args.dns_timeout == 2.5

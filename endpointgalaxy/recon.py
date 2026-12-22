@@ -568,6 +568,8 @@ def reverse_ip_and_shodan_censys_enum(
     cloud_services: List[Dict[str, Any]] = []
 
     shodan_key = (api_keys.get("shodan") or "").strip()
+    censys_token = (api_keys.get("censys_token") or "").strip()
+    censys_org_id = (api_keys.get("censys_org_id") or "").strip()
     censys_id = (api_keys.get("censys_id") or "").strip()
     censys_secret = (api_keys.get("censys_secret") or "").strip()
 
@@ -672,8 +674,51 @@ def reverse_ip_and_shodan_censys_enum(
             except Exception:
                 pass
 
-        # Censys Host Lookup when CENSYS_API_ID + CENSYS_API_SECRET are configured
-        if censys_id and censys_secret:
+        # Censys Host Lookup (Platform v3 PAT preferred; legacy v2 ID/Secret fallback)
+        if censys_token:
+            try:
+                c_headers = {
+                    "Authorization": f"Bearer {censys_token}",
+                    "Accept": "application/vnd.censys.api.v3.host.v1+json",
+                }
+                c_params: Optional[Dict[str, str]] = None
+                if censys_org_id:
+                    c_headers["X-Organization-ID"] = censys_org_id
+                    c_params = {"organization_id": censys_org_id}
+                cr = fetcher(
+                    "GET",
+                    f"https://api.platform.censys.io/v3/global/asset/host/{url_quote(ip)}",
+                    headers=c_headers,
+                    params=c_params,
+                    timeout=min(timeout, 12.0),
+                    retries=1,
+                    logger=logger,
+                    source_name="Censys/v3-host",
+                )
+                if cr is not None and getattr(cr, "status_code", 0) == 200:
+                    cdata = cr.json()
+                    res = cdata.get("result") if isinstance(cdata, dict) else {}
+                    if isinstance(res, dict):
+                        res_inner = res.get("resource") if isinstance(res.get("resource"), dict) else res
+                        sources_used.append("censys-api-v3")
+                        services = res_inner.get("services") or []
+                        c_ports = sorted({int(s.get("port")) for s in services if isinstance(s, dict) and s.get("port")})
+                        c_protos = sorted({
+                            str(s.get("extended_service_name") or s.get("service_name") or s.get("protocol") or "")
+                            for s in services
+                            if isinstance(s, dict) and (s.get("extended_service_name") or s.get("service_name") or s.get("protocol"))
+                        })
+                        cloud_services.append({
+                            "provider": "Censys API v3",
+                            "ip": ip,
+                            "hosts": sorted(ip_to_hosts.get(ip, set())),
+                            "ports": c_ports,
+                            "cves": [],
+                            "banner_info": f"services={','.join(c_protos[:6]) or '-'}",
+                        })
+            except Exception:
+                pass
+        elif censys_id and censys_secret:
             try:
                 cr = fetcher(
                     "GET",
@@ -720,7 +765,7 @@ def reverse_ip_and_shodan_censys_enum(
     return {
         "reverse_ip": reverse_rows,
         "shodan_censys_services": cloud_services,
-        "censys_configured": bool(censys_id and censys_secret),
+        "censys_configured": bool(censys_token or (censys_id and censys_secret)),
         "shodan_configured": bool(shodan_key),
     }
 

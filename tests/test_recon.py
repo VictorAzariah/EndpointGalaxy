@@ -429,3 +429,44 @@ def test_company_flag_triggers_active_bruteforce_and_recon_even_with_endpoints_m
     assert rc == 0
     assert state["bf_words"] >= 1000
     assert state["recon_called"] is True
+
+
+def test_reverse_ip_uses_censys_v3_pat_bearer_auth():
+    fake_pat = "censys_" + "HostLookupPat1234567"
+    fake_org = "22222222-3333-4444-5555-666666666666"
+    seen = []
+
+    def fake_http(method, url, headers=None, params=None, **kw):
+        seen.append((method, url, dict(headers or {}), params))
+        if "api.platform.censys.io/v3/global/asset/host/" in url:
+            return _FakeResp(
+                200,
+                json_data={
+                    "result": {
+                        "resource": {
+                            "services": [
+                                {"port": 443, "protocol": "TLS", "service_name": "HTTPS"},
+                                {"port": 8443, "protocol": "HTTP"},
+                            ]
+                        }
+                    }
+                },
+            )
+        return _FakeResp(404)
+
+    res = recon.reverse_ip_and_shodan_censys_enum(
+        "example.com",
+        {"example.com": ["203.0.113.10"]},
+        api_keys={"censys_token": fake_pat, "censys_org_id": fake_org},
+        http_fn=fake_http,
+        ptr_fn=lambda ip: "",
+    )
+    assert res["censys_configured"] is True
+    censys_entries = [c for c in res["shodan_censys_services"] if c["provider"] == "Censys API v3"]
+    assert len(censys_entries) == 1
+    assert censys_entries[0]["ports"] == [443, 8443]
+    req = next(s for s in seen if "api.platform.censys.io" in s[1])
+    assert req[2]["Authorization"] == f"Bearer {fake_pat}"
+    assert req[2]["X-Organization-ID"] == fake_org
+    assert req[2]["Accept"] == "application/vnd.censys.api.v3.host.v1+json"
+    assert req[3] == {"organization_id": fake_org}
