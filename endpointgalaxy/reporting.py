@@ -56,15 +56,17 @@ def _tone_for_value(value: Any) -> str:
         if code >= 500:
             return "danger"
         return "muted"
-    if any(k in txt for k in ("high", "critical", "rejected", "tls_error", "quota", "invalid", "manually_verified", "expired", "dangling", "missing registrar", "+all")):
+    if any(k in txt for k in ("high", "critical", "rejected", "tls_error", "quota", "invalid", "manually_verified", "expired", "dangling", "missing registrar", "+all", "secret", "takeover", "cve", "private key")):
         return "danger"
-    if any(k in txt for k in ("medium", "potential", "timeout", "rate limit", "unresolved", "403", "warning", "unavailable", "missing", "unsigned", "weak", "unprivileged", "skipped")):
+    if any(k in txt for k in ("medium", "potential", "timeout", "rate limit", "unresolved", "403", "warning", "unavailable", "missing", "unsigned", "weak", "unprivileged", "skipped", "sensitive", "whois", "dns / mx", "email auth", "tls", "http security", "well-known", "protected / error")):
         return "warn"
+    if "open port" in txt:
+        return "info"
     if any(k in txt for k in ("valid", "resolved", "good", "working", "tested", "available", "completed", "open", "signed")):
         return "good"
-    if any(k in txt for k in ("wildcard", "company")):
+    if any(k in txt for k in ("wildcard", "company", "cloud", "bucket", "workspace", "dir-scan", "leaked", "external dev", "robots")):
         return "purple"
-    if any(k in txt for k in ("low", "info", "javascript", "in_scope")):
+    if any(k in txt for k in ("low", "info", "javascript", "in_scope", "open port", "high-value", "js asset", "favicon")):
         return "info"
     return "muted"
 
@@ -103,6 +105,18 @@ _HIGH_RISK_PORTS = {
     5432, 5900, 5985, 5986, 6379, 9200, 27017,
 }
 _MED_RISK_PORTS = {3000, 5000, 8000, 8080, 8443, 8888, 9000, 9090, 9443}
+_INTERESTING_JS_RE = re.compile(r"(?:\.map(?:$|\?)|(?:config|env|auth|admin|api|swagger|graphql|secret|token|internal|staging|debug))", re.I)
+
+
+def _highlight_severity_counts(highlights: Sequence[Dict[str, Any]]) -> Dict[str, int]:
+    counts = {"Critical": 0, "High": 0, "Medium": 0, "Low": 0, "Info": 0}
+    for h in highlights:
+        p = str(h.get("priority") or "Info")
+        if p in counts:
+            counts[p] += 1
+        else:
+            counts["Info"] += 1
+    return counts
 
 
 def _norm_priority(raw: Any, default: str = "Info") -> str:
@@ -152,15 +166,19 @@ def build_juicy_highlights(report_data: Dict[str, Any]) -> List[Dict[str, str]]:
         reason = t.get("reason") or "Dangling CNAME / provider indicator"
         extra = f" -> {cname}" if cname else ""
         http_s = f" (HTTP {t['http_status']})" if t.get("http_status") is not None else ""
-        _add(prio, "Subdomain Takeover", t.get("subdomain", ""), f"[{provider}{extra}]{http_s} {reason}", "Seg 3 · Takeover")
+        ev_s = f" | Evidence: {_trunc(t['http_evidence'], 70)}" if t.get("http_evidence") else ""
+        rem_s = f" | Fix: {_trunc(t['remediation'], 60)}" if t.get("remediation") else ""
+        _add(prio, "Subdomain Takeover", t.get("subdomain", ""), f"[{provider}{extra}]{http_s} {reason}{ev_s}{rem_s}", "Seg 3 · Takeover")
 
     # 2. JS / Multi-file secrets (masked only)
     for j in ctx["js_secrets"]:
         prio = _norm_priority(j.get("severity"), default="High")
         masked = j.get("masked_value") or "***"
         line = j.get("line_number")
+        ftype = j.get("file_type") or "js"
         loc = f"{j.get('url', '')}:{line}" if line else str(j.get("url", ""))
-        _add(prio, "Exposed Secret / Key", loc, f"{j.get('secret_type', 'Secret')} ({masked})", "Seg 5 · Secrets")
+        snip = f" | {_trunc(j['context_snippet'], 60)}" if j.get("context_snippet") else ""
+        _add(prio, "Exposed Secret / Key", loc, f"[{ftype}] {j.get('secret_type', 'Secret')} ({masked}){snip}", "Seg 5 · Secrets")
 
     # 3. GitHub repo secrets (masked only)
     recon = ctx["recon"]
@@ -204,7 +222,7 @@ def build_juicy_highlights(report_data: Dict[str, Any]) -> List[Dict[str, str]]:
             elif port_num in _MED_RISK_PORTS:
                 prio = "Medium"
             else:
-                if low_port_added >= 15:
+                if low_port_added >= 30:
                     continue
                 low_port_added += 1
                 prio = "Low"
@@ -234,24 +252,61 @@ def build_juicy_highlights(report_data: Dict[str, Any]) -> List[Dict[str, str]]:
         _add(_norm_priority(issue.get("severity"), "Medium"), "Email Auth Risk", ctx["target"], f"{issue.get('check', '')}: {issue.get('detail', '')}", "Seg 9 · Email Auth")
     for issue in (ext.get("well_known") or {}).get("issues") or []:
         _add(_norm_priority(issue.get("severity"), "Medium"), "Well-Known Policy", ctx["target"], f"{issue.get('check', '')}: {issue.get('detail', '')}", "Seg 9 · Well-Known")
-    for b in ((ext.get("cloud_references") or {}).get("cloud_buckets") or [])[:15]:
+    for b in ((ext.get("cloud_references") or {}).get("cloud_buckets") or [])[:50]:
         _add("Medium", "Cloud Bucket Ref", b.get("reference", ""), f"{b.get('provider', 'Cloud')} ref found in {b.get('source', '-')}", "Seg 9 · Cloud")
+    for w in ((ext.get("cloud_references") or {}).get("external_workspace_links") or [])[:30]:
+        _add("Medium", "Workspace Link", w.get("url", ""), f"{w.get('service', 'Workspace')} link found in {w.get('source', '-')}", "Seg 9 · Cloud")
+    for dev in (ext.get("external_dev_footprint") or [])[:30]:
+        _add("Info", "External Dev Asset", dev.get("url") or dev.get("name", ""), f"[{dev.get('platform', 'dev')}] {dev.get('name', '')} {dev.get('detail', '')}".strip(), "Seg 9 · Dev Footprint")
+    wk = ext.get("well_known") or {}
+    for rp in (wk.get("sensitive_robots_paths") or [])[:30]:
+        _add("Low", "Robots Disallow", rp, "Disallowed path listed in robots.txt", "Seg 9 · Well-Known")
+    if wk.get("shodan_favicon_query"):
+        _add("Info", "Favicon Hash Pivot", f"{ctx['target']}/favicon.ico", wk["shodan_favicon_query"], "Seg 9 · Well-Known")
 
-    # 10. Notable leaked file paths & dir-scan hits
-    for p in ctx["file_paths"][:20]:
+    # 10. Notable leaked file paths, dir-scan hits, protected/error hosts & interesting JS
+    for p in ctx["file_paths"][:50]:
         _add("Medium", "Leaked File Path", p.get("source_url", ""), f"{p.get('category', 'path')}: {p.get('file_path', '')}", "Seg 5 · File Paths")
     ds_hit_count = 0
     for f in dir_scan.get("findings") or []:
         st = int(f.get("status") or 0)
         if st in (200, 401, 403) or f.get("note"):
-            if ds_hit_count >= 15:
+            if ds_hit_count >= 50:
                 break
             ds_hit_count += 1
             note_s = f" ({f.get('note')})" if f.get("note") else ""
-            _add("Medium" if st in (200, 401) else "Low", "Dir-Scan Hit", f.get("url", ""), f"{f.get('tool', 'dir-scan')} HTTP {st}{note_s}", "Seg 10 · Dir Scan")
+            sz_s = f" size={f.get('size')}" if f.get("size") else ""
+            ct_s = f" [{f.get('content_type')}]" if f.get("content_type") else ""
+            _add("Medium" if st in (200, 401) else "Low", "Dir-Scan Hit", f.get("url", ""), f"{f.get('tool', 'dir-scan')} HTTP {st}{sz_s}{ct_s}{note_s}", "Seg 10 · Dir Scan")
+
+    err_host_added = 0
+    for row in list(ctx["domain_hosts"]) + list(ctx["alive_rows"]):
+        code = row.get("http_status")
+        if code is None:
+            continue
+        code_i = int(code)
+        if code_i in (401, 403) or code_i >= 500:
+            if err_host_added >= 40:
+                break
+            tgt = row.get("url") or row.get("host") or ""
+            if tgt:
+                err_host_added += 1
+                prio = "Medium" if (code_i == 401 or code_i >= 500) else "Low"
+                lbl = "Unauthorized (401)" if code_i == 401 else ("Forbidden (403)" if code_i == 403 else f"Server Error ({code_i})")
+                _add(prio, "Protected / Error Host", tgt, f"HTTP {code_i} - {lbl} (worth manual review)", "Seg 2/6 · HTTP Probe")
+
+    js_added = 0
+    for jr in ctx["js_rows"]:
+        ju = str(jr.get("url") or "")
+        if ju and _INTERESTING_JS_RE.search(ju):
+            if js_added >= 30:
+                break
+            js_added += 1
+            st_s = f" [HTTP {jr['http_status']}]" if jr.get("http_status") is not None else ""
+            _add("Low", "Interesting JS Asset", ju, f"High-signal JS/source-map asset{st_s}", "Seg 6 · JS Assets")
 
     # 11. High-value subdomain naming patterns
-    for h in ((ext.get("osint_pivots") or {}).get("high_value_subdomains") or [])[:15]:
+    for h in ((ext.get("osint_pivots") or {}).get("high_value_subdomains") or [])[:50]:
         _add("Info", "High-Value Host", h.get("subdomain", ""), f"Keywords: {h.get('keywords', '')}", "Seg 9 · OSINT")
 
     items.sort(key=lambda it: (_PRIORITY_RANK.get(it["priority"].lower(), 9), it["category"], it["target"].lower()))
@@ -661,10 +716,18 @@ def print_segmented_cli_report(
         kv_rows.append(("Directory Scan Findings", len(ds_findings)))
     _print_cli_table(["Metric", "Count"], kv_rows, col_widths=(36, 12), empty_msg="")
 
-    max_hl = len(highlights) if verbose else min(len(highlights), 50)
+    max_hl = len(highlights) if verbose else min(len(highlights), 60)
+    sev_c = _highlight_severity_counts(highlights)
     _print_cli_section(
         "POTENTIALLY VULNERABLE OR INTERESTING (TOP FINDINGS)",
         f"showing {max_hl} of {len(highlights)}",
+    )
+    safe_print(
+        f"  {COLORS.Style.BRIGHT}{COLORS.Fore.RED}Critical: {sev_c['Critical']}{COLORS.Style.RESET_ALL}  |  "
+        f"{COLORS.Fore.RED}High: {sev_c['High']}{COLORS.Style.RESET_ALL}  |  "
+        f"{COLORS.Fore.YELLOW}Medium: {sev_c['Medium']}{COLORS.Style.RESET_ALL}  |  "
+        f"{COLORS.Fore.CYAN}Low: {sev_c['Low']}{COLORS.Style.RESET_ALL}  |  "
+        f"{COLORS.Fore.MAGENTA}Info: {sev_c['Info']}{COLORS.Style.RESET_ALL}"
     )
     _print_cli_table(
         ["Priority", "Category", "Asset / Target", "Finding / Reason", "Section"],
@@ -672,10 +735,12 @@ def print_segmented_cli_report(
             (h.get("priority", ""), h.get("category", ""), h.get("target", ""), h.get("finding", ""), h.get("section", ""))
             for h in highlights[:max_hl]
         ],
-        col_widths=(10, 20, 32, 34, 18),
-        tone_cols=(0,),
+        col_widths=(10, 22, 30, 38, 18),
+        tone_cols=(0, 1),
         empty_msg="  No high-signal vulnerable or interesting findings flagged.",
     )
+    if len(highlights) > max_hl:
+        safe_print(COLORS.Fore.YELLOW + f"  ... {len(highlights) - max_hl} more priority finding(s) in report.html / report.json (use -v to display all in CLI).")
 
     if preflight or src_errors or avail_tools or missing_tools:
         _print_cli_section("PREFLIGHT, TOOL INVENTORY & DIAGNOSTICS")
@@ -1536,6 +1601,16 @@ def render_html_report(report_data: Dict[str, Any]) -> str:
     {ds_err_tbl}
   </section>"""
 
+    sev_c = _highlight_severity_counts(highlights)
+    sev_strip_html = (
+        '<div class="sev-strip">'
+        f'<span class="badge badge-danger">Critical: {sev_c["Critical"]}</span>'
+        f'<span class="badge badge-danger">High: {sev_c["High"]}</span>'
+        f'<span class="badge badge-warn">Medium: {sev_c["Medium"]}</span>'
+        f'<span class="badge badge-info">Low: {sev_c["Low"]}</span>'
+        f'<span class="badge badge-purple">Info: {sev_c["Info"]}</span>'
+        "</div>"
+    )
     highlights_table = _html_table(
         ["Priority", "Category", "Asset / Target", "Finding / Reason", "Section"],
         [
@@ -1632,6 +1707,7 @@ h3 {{ margin: 18px 0 10px; font-size: 15px; color: #cbd5e1; }}
 .data-table tbody tr:nth-child(even) {{ background: rgba(30,41,59,0.35); }}
 .data-table tbody tr:hover {{ background: rgba(56,189,248,0.08); }}
 .mono {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }}
+.sev-strip {{ display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }}
 .badge {{
   display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700; white-space: nowrap;
 }}
@@ -1684,6 +1760,7 @@ h3 {{ margin: 18px 0 10px; font-size: 15px; color: #cbd5e1; }}
 
   <section id="sec-juicy" class="section accent-rose">
     <div class="section-hdr"><h2>0. Potentially Vulnerable or Interesting ({len(highlights)})</h2></div>
+    {sev_strip_html}
     <input class="filter-box" type="search" placeholder="Filter priority findings (takeover, secret, CVE, port, .env)..." oninput="filterSection(this, 'sec-juicy')">
     {highlights_table}
   </section>
@@ -2041,20 +2118,38 @@ def build_docx_bytes(report_data: Dict[str, Any]) -> bytes:
     )
 
     # Segment 0: Potentially Vulnerable or Interesting (prioritized top findings)
+    sev_c = _highlight_severity_counts(highlights)
     parts.append(_docx_section_header(f"0. Potentially Vulnerable or Interesting ({len(highlights)})", "#DC2626"))
+    parts.append(
+        _docx_table(
+            ["Critical", "High", "Medium", "Low", "Info"],
+            [(
+                f"Critical: {sev_c['Critical']}",
+                f"High: {sev_c['High']}",
+                f"Medium: {sev_c['Medium']}",
+                f"Low: {sev_c['Low']}",
+                f"Info: {sev_c['Info']}",
+            )],
+            col_widths_dxa=(3072, 3072, 3072, 3072, 3072),
+            tone_cols=(0, 1, 2, 3, 4),
+        )
+    )
+    parts.append(_docx_paragraph(_docx_run(""), space_before=10, space_after=20))
     parts.append(
         _docx_table(
             ["Priority", "Category", "Asset / Target", "Finding / Reason", "Section"],
             [
                 (h.get("priority", ""), h.get("category", ""), h.get("target", ""), h.get("finding", ""), h.get("section", ""))
-                for h in highlights[:150]
+                for h in highlights[:250]
             ],
-            col_widths_dxa=(1250, 2200, 3800, 5710, 2400),
-            tone_cols=(0,),
+            col_widths_dxa=(1200, 2400, 3600, 5860, 2300),
+            tone_cols=(0, 1),
             mono_cols=(2,),
             empty_msg="No high-signal vulnerable or interesting findings flagged.",
         )
     )
+    if len(highlights) > 250:
+        parts.append(_docx_paragraph(_docx_run(f"Showing top 250 of {len(highlights)} priority findings. Full list is available in report.html and report.json.", color="92400E", size_half_pt=16), space_before=20, space_after=60))
 
     # Segment 1: Preflight & Sources
     parts.append(_docx_section_header("1. Preflight, Discovery Sources & Diagnostics", "#2563EB"))
@@ -2820,18 +2915,28 @@ def build_pdf_bytes(report_data: Dict[str, Any]) -> bytes:
     ])
 
     # Segment 0: Potentially Vulnerable or Interesting (prioritized top findings)
+    sev_c = _highlight_severity_counts(highlights)
     pdf.draw_section_banner(f"0. Potentially Vulnerable or Interesting ({len(highlights)})", _SECTION_COLORS["rose"][1])
+    pdf.draw_kpi_row([
+        ("Critical", sev_c["Critical"], _TONE_PALETTE["danger"][3]),
+        ("High", sev_c["High"], _SECTION_COLORS["rose"][1]),
+        ("Medium", sev_c["Medium"], _SECTION_COLORS["amber"][1]),
+        ("Low", sev_c["Low"], _SECTION_COLORS["cyan"][1]),
+        ("Info", sev_c["Info"], _SECTION_COLORS["violet"][1]),
+    ])
     pdf.draw_table(
         ["Priority", "Category", "Asset / Target", "Finding / Reason", "Section"],
         [
             (h.get("priority", ""), h.get("category", ""), h.get("target", ""), h.get("finding", ""), h.get("section", ""))
-            for h in highlights[:120]
+            for h in highlights[:200]
         ],
-        col_widths=(62.0, 112.0, 195.0, 289.0, 120.0),
-        tone_cols=(0,),
+        col_widths=(60.0, 118.0, 185.0, 297.0, 118.0),
+        tone_cols=(0, 1),
         mono_cols=(2,),
         empty_msg="No high-signal vulnerable or interesting findings flagged.",
     )
+    if len(highlights) > 200:
+        pdf.draw_sub_heading(f"Showing top 200 of {len(highlights)} priority findings (full list in report.html / report.json).")
 
     # Segment 1: Preflight & Sources
     pdf.draw_section_banner("1. Preflight, Discovery Sources & Diagnostics", _SECTION_COLORS["blue"][1])

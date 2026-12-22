@@ -316,6 +316,10 @@ def test_potentially_vulnerable_or_interesting_appears_at_top_and_ranks_findings
     data["endpoints"]["file_paths"] = [
         {"category": "config_file", "file_path": "/etc/nginx/nginx.conf", "source_url": "https://api.example.com/app.js"},
     ]
+    data["endpoints"]["javascript_urls"] = [
+        {"url": "https://api.example.com/static/app.js", "http_status": 200, "sources": ["CommonCrawl"]},
+        {"url": "https://api.example.com/static/config.js.map", "http_status": 200, "sources": ["live_crawler"]},
+    ]
     data["recon"] = {
         "enabled": True,
         "whois": {"vulnerabilities": [{"severity": "medium", "check": "Missing Lock", "detail": "No transfer lock"}]},
@@ -339,40 +343,81 @@ def test_potentially_vulnerable_or_interesting_appears_at_top_and_ranks_findings
         "extended_passive": {
             "tls_audit": {"issues": [{"severity": "high", "host": "api.example.com", "check": "Weak TLS", "detail": "TLSv1.0"}]},
             "http_security": {"issues": [{"severity": "medium", "host": "api.example.com", "check": "Missing CSP", "detail": "No CSP header"}]},
-            "cloud_references": {"cloud_buckets": [{"provider": "AWS S3", "reference": "acme-backups.s3.amazonaws.com", "source": "https://api.example.com"}]},
+            "cloud_references": {
+                "cloud_buckets": [{"provider": "AWS S3", "reference": "acme-backups.s3.amazonaws.com", "source": "https://api.example.com"}],
+                "external_workspace_links": [{"service": "Notion", "url": "https://acme.notion.site/wiki", "source": "https://api.example.com"}],
+            },
+            "external_dev_footprint": [{"platform": "npm", "name": "@acme/sdk", "url": "https://www.npmjs.com/package/@acme/sdk", "detail": "public pkg"}],
+            "well_known": {
+                "sensitive_robots_paths": ["/internal/admin"],
+                "shodan_favicon_query": "http.favicon.hash:123456",
+            },
             "osint_pivots": {"high_value_subdomains": [{"subdomain": "admin.example.com", "keywords": "admin"}]},
         },
     }
 
     highlights = reporting.build_juicy_highlights(data)
     ranks = {"Critical": 0, "High": 1, "Medium": 2, "Low": 3, "Info": 4}
-    assert len(highlights) >= 12
+    assert len(highlights) >= 18
     assert [ranks[h["priority"]] for h in highlights] == sorted(ranks[h["priority"]] for h in highlights)
     assert highlights[0]["priority"] == "Critical"
     cats = {h["category"] for h in highlights}
-    assert {"Subdomain Takeover", "Exposed Secret / Key", "GitHub Secret", "Passive CVE", "Open Port (Nmap)", "Sensitive URL", "WHOIS Risk", "DNS / MX Risk", "TLS / SSL Issue", "HTTP Security", "Cloud Bucket Ref", "Leaked File Path", "High-Value Host"} <= cats
+    assert {
+        "Subdomain Takeover",
+        "Exposed Secret / Key",
+        "GitHub Secret",
+        "Passive CVE",
+        "Open Port (Nmap)",
+        "Sensitive URL",
+        "WHOIS Risk",
+        "DNS / MX Risk",
+        "TLS / SSL Issue",
+        "HTTP Security",
+        "Cloud Bucket Ref",
+        "Workspace Link",
+        "External Dev Asset",
+        "Robots Disallow",
+        "Favicon Hash Pivot",
+        "Protected / Error Host",
+        "Interesting JS Asset",
+        "Leaked File Path",
+        "High-Value Host",
+    } <= cats
     port_prios = {h["target"]: h["priority"] for h in highlights if h["category"] == "Open Port (Nmap)"}
     assert port_prios["203.0.113.10:6379/tcp"] == "High"
     assert port_prios["203.0.113.10:8080/tcp"] == "Medium"
     assert port_prios["203.0.113.10:443/tcp"] == "Low"
+    assert reporting._tone_for_value("Exposed Secret / Key") == "danger"
+    assert reporting._tone_for_value("Cloud Bucket Ref") == "purple"
+    assert reporting._tone_for_value("Sensitive URL") == "warn"
+    assert reporting._tone_for_value("Open Port (Nmap)") == "info"
 
-    # CLI: appears BEFORE Preflight & Segment 1
-    reporting.print_segmented_cli_report(data, quiet=False)
-    cli_plain = strip_ansi(capsys.readouterr().out)
+    # CLI: appears BEFORE Preflight & Segment 1, with colorized severity summary strip
+    configure_colors(True)
+    try:
+        reporting.print_segmented_cli_report(data, quiet=False)
+        cli_colored = capsys.readouterr().out
+    finally:
+        configure_colors(None)
+    assert "\x1b[" in cli_colored
+    cli_plain = strip_ansi(cli_colored)
+    assert "Critical:" in cli_plain and "High:" in cli_plain and "Medium:" in cli_plain
     assert cli_plain.index("POTENTIALLY VULNERABLE OR INTERESTING") < cli_plain.index("PREFLIGHT, TOOL INVENTORY & DIAGNOSTICS")
 
-    # HTML: appears immediately after Overview & BEFORE Section 1
+    # HTML: appears immediately after Overview & BEFORE Section 1, with sev-strip
     html_out = reporting.render_html_report(data)
     assert 'id="sec-juicy"' in html_out
+    assert 'class="sev-strip"' in html_out
     assert html_out.index("0. Potentially Vulnerable or Interesting") < html_out.index("1. Preflight, Discovery Sources &amp; Diagnostics")
 
-    # DOCX: valid XML, appears once & BEFORE Section 1
+    # DOCX: valid XML, appears once & BEFORE Section 1, with colored severity strip
     import io
     docx_bytes = reporting.build_docx_bytes(data)
     with zipfile.ZipFile(io.BytesIO(docx_bytes), "r") as zf:
         doc_xml = zf.read("word/document.xml").decode("utf-8")
     ET.fromstring(doc_xml)
     assert doc_xml.count("0. Potentially Vulnerable or Interesting") == 1
+    assert "Critical: " in doc_xml and "F3E8FF" in doc_xml
     assert doc_xml.index("0. Potentially Vulnerable or Interesting") < doc_xml.index("1. Preflight, Discovery Sources &amp; Diagnostics")
 
     # PDF: appears BEFORE Section 1
