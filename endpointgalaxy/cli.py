@@ -206,6 +206,10 @@ Environment variables:
     g_http = parser.add_argument_group("7. HTTP Probing")
     g_http.add_argument("--alive", action="store_true", help="Probe all in-scope endpoints for HTTP status codes")
     g_http.add_argument("--no-http-probe", action="store_true", help="Skip HTTP probing of hosts and sensitive URLs")
+    g_http.add_argument("--dir-scan", choices=["auto", "pathplunderer", "dirb"], default="", metavar="TOOL", help="Optional directory scan on alive endpoints: auto, pathplunderer, or dirb")
+    g_http.add_argument("--dir-wordlist", default="", metavar="PATH", help="Custom wordlist for --dir-scan (pathplunderer -w / dirb wordlist)")
+    g_http.add_argument("--dir-max-targets", type=int, default=10, metavar="N", help="Max alive endpoints scanned by --dir-scan (default: 10)")
+    g_http.add_argument("--dir-timeout", type=int, default=180, metavar="SECS", help="Per-target timeout in seconds for --dir-scan (default: 180)")
 
     # 8. API Configuration
     g_api = parser.add_argument_group("8. API Configuration")
@@ -346,6 +350,10 @@ def _validate_numeric_args(parser: argparse.ArgumentParser, args: argparse.Names
         parser.error("--nmap-max-hosts must be >= 1")
     if getattr(args, "nmap_timeout", 300) < 5:
         parser.error("--nmap-timeout must be >= 5")
+    if getattr(args, "dir_max_targets", 10) < 1:
+        parser.error("--dir-max-targets must be >= 1")
+    if getattr(args, "dir_timeout", 180) < 10:
+        parser.error("--dir-timeout must be >= 10")
 
 
 def _check_runtime_scan_dependencies() -> List[str]:

@@ -118,6 +118,10 @@ def test_all_cli_options_parse_correctly():
         "--js-max-files", "42",
         "--alive",
         "--no-http-probe",
+        "--dir-scan", "auto",
+        "--dir-wordlist", "dir_wl.txt",
+        "--dir-max-targets", "5",
+        "--dir-timeout", "90",
         "--otx-key", "k1",
         "--urlscan-key", "k2",
         "--shodan-key", "k3",
@@ -164,6 +168,10 @@ def test_all_cli_options_parse_correctly():
     assert args.crawl_max_pages == 250
     assert args.no_js_secrets is True
     assert args.js_max_files == 42
+    assert args.dir_scan == "auto"
+    assert args.dir_wordlist == "dir_wl.txt"
+    assert args.dir_max_targets == 5
+    assert args.dir_timeout == 90
     assert args.no_recon is True
     assert args.no_whois is True
     assert args.no_dns_audit is True
@@ -205,6 +213,9 @@ def test_all_cli_options_parse_correctly():
     ["example.com", "--crawl-max-pages", "0"],
     ["example.com", "--nmap-max-hosts", "0"],
     ["example.com", "--nmap-timeout", "2"],
+    ["example.com", "--dir-max-targets", "0"],
+    ["example.com", "--dir-timeout", "5"],
+    ["example.com", "--dir-scan", "invalid_tool"],
 ])
 def test_invalid_cli_arguments_fail_cleanly(bad_argv):
     with pytest.raises(SystemExit) as exc:

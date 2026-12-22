@@ -60,6 +60,7 @@ from .models import (
     ValidationCategory,
 )
 from .crawler import crawl_live_host
+from .dir_scan import run_dir_scan
 from .js_secrets import scan_js_secrets, scan_potential_files
 from .preflight import print_preflight_summary, run_preflight
 from .recon import run_comprehensive_recon
@@ -87,7 +88,7 @@ from .passive_sources import (
 )
 from .state import ScanCheckpoint
 from .utils import COLORS, DiagnosticLogger, atomic_write_json, atomic_write_lines
-from .validation import classify_scope, extract_host, is_in_scope, validate_and_normalize_domain
+from .validation import classify_scope, extract_host, is_in_scope, normalize_url, validate_and_normalize_domain
 
 
 class DiscoveryCollector:
@@ -1050,6 +1051,70 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
             logger=logger,
         )
 
+    # Optional PathPlunderer / Dirb directory scan against alive in-scope endpoints
+    dir_scan_data: Dict[str, Any] = {}
+    dir_scan_choice = str(getattr(args, "dir_scan", "") or "").strip().lower()
+    if dir_scan_choice and not getattr(args, "offline", False):
+        alive_pairs: List[Tuple[str, Optional[int]]] = []
+        for row in alive_detailed_rows:
+            u = row.get("url")
+            c = row.get("http_status")
+            if u and c is not None and 200 <= int(c) < 400:
+                alive_pairs.append((str(u), int(c)))
+        if aggregator is not None:
+            for rec in aggregator.records.values():
+                if rec.scope_class == "in_scope" and rec.http_status is not None and 200 <= int(rec.http_status) < 400:
+                    alive_pairs.append((rec.url, int(rec.http_status)))
+        known_schemes: Dict[str, str] = {}
+        for u in list(crawled_urls_all) + (list(aggregator.records.keys()) if aggregator is not None else []):
+            hu = extract_host(u)
+            if hu and hu not in known_schemes and (u.startswith("http://") or u.startswith("https://")):
+                known_schemes[hu] = u.split("://", 1)[0]
+        for h, (h_code, _) in host_http_map.items():
+            if h_code is not None and 200 <= int(h_code) < 400 and is_in_scope(h, domain):
+                scheme = known_schemes.get(h, "https")
+                alive_pairs.append((f"{scheme}://{h}/", int(h_code)))
+        logger.info(
+            f"[*] Running optional directory scan (--dir-scan {dir_scan_choice}) on alive endpoints...",
+            COLORS.Fore.CYAN,
+        )
+        dir_scan_data = run_dir_scan(
+            alive_pairs,
+            domain,
+            tool_choice=dir_scan_choice,
+            wordlist=str(getattr(args, "dir_wordlist", "") or ""),
+            max_targets=int(getattr(args, "dir_max_targets", 10) or 10),
+            threads=int(getattr(args, "threads", 10) or 10),
+            timeout_per_target=int(getattr(args, "dir_timeout", 180) or 180),
+            allow_external_tools=not getattr(args, "no_external_tools", False),
+            logger=logger,
+        )
+        ds_status = dir_scan_data.get("status", "")
+        ds_detail = dir_scan_data.get("detail", "")
+        if ds_status == "completed":
+            logger.info(f"[+] [dir-scan] {ds_detail}", COLORS.Fore.GREEN)
+        else:
+            logger.warn(f"[!] [dir-scan] {ds_status}: {ds_detail}")
+        ds_findings = dir_scan_data.get("findings") or []
+        if ds_findings and aggregator is not None:
+            ds_tool = str(dir_scan_data.get("tool_used") or "dir_scan")
+            new_ds_urls = [str(f["url"]) for f in ds_findings if f.get("url")]
+            aggregator.add_urls(ds_tool, new_ds_urls)
+            for f in ds_findings:
+                fu = normalize_url(str(f.get("url") or ""))
+                fs = f.get("status")
+                if fu and fu in aggregator.records and fs:
+                    if aggregator.records[fu].http_status is None:
+                        aggregator.records[fu].http_status = int(fs)
+                    aggregator.records[fu].probe_status = "tested"
+            tool_counts[ds_tool] += len(new_ds_urls)
+            in_scope_endpoints = aggregator.in_scope_urls()
+            company_endpoints = aggregator.company_candidate_urls()
+            excluded_endpoints = sorted(aggregator.out_of_scope)
+            endpoint_stats = aggregator.build_summary_stats(sensitive_findings)
+            if do_endpoints and all_endpoints_path is not None:
+                all_endpoints_path = atomic_write_lines(base_out / "all_endpoints.txt", in_scope_endpoints)
+
     # Ensure confidences are finalized across all collected domain records
     sorted_records = sorted(collector.records.values(), key=lambda x: x.domain)
     for rec in sorted_records:
@@ -1112,6 +1177,7 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
             "saas_detected": len((ext_p.get("saas_idp") or {}).get("saas_services") or []),
             "cloud_buckets": len((ext_p.get("cloud_references") or {}).get("cloud_buckets") or []),
             "dev_artifacts": len(ext_p.get("external_dev_footprint") or []),
+            "dir_scan_findings": len(dir_scan_data.get("findings") or []),
             "available_tools": len(available_tools),
             "missing_tools": len(missing_tools),
             **({"endpoint_stats": endpoint_stats} if endpoint_stats else {}),
@@ -1126,6 +1192,7 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
         "company_domains": company_domains_list,
         "takeover_findings": [f.to_dict() for f in takeover_findings],
         "recon": recon_data,
+        "dir_scan": dir_scan_data,
         "subdomains": {
             ValidationCategory.VALID_RESOLVED: [r.to_dict() for r in sorted_records if r.category == ValidationCategory.VALID_RESOLVED],
             ValidationCategory.VALID_UNRESOLVED: [r.to_dict() for r in sorted_records if r.category == ValidationCategory.VALID_UNRESOLVED],

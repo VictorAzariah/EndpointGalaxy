@@ -4,6 +4,18 @@ All notable changes to EndpointGalaxy (`endpointgalaxy`) are documented in this 
 
 The format follows [Semantic Versioning](https://semver.org/).
 
+## [4.8.0] - 2026-12-22
+
+### Added
+- **Optional Alive-Endpoint Directory Scanning (`endpointgalaxy/dir_scan.py`)**:
+  - Added opt-in flags `--dir-scan {auto,pathplunderer,dirb}` (disabled by default), `--dir-wordlist PATH`, `--dir-max-targets N` (default `10`), and `--dir-timeout SECS` (default `180`).
+  - Filters alive in-scope HTTP (`2xx`/`3xx`) targets, skips static/binary extensions, maps file endpoints (e.g. `.html`, `.php`) to their parent directory URL, deduplicates, and caps targets at `--dir-max-targets`.
+  - Runs `pathplunderer -m dir` (standard discovery only — no `--bypass-403` / `--bypass-only` flags) with `--jsonl` and `--secrets`, or `dirb` (`-S -o`), with `auto` preferring `pathplunderer` and falling back to `dirb`.
+  - Strictly enforces scope filtering and masks any secrets reported in PathPlunderer JSONL via `mask_secret()`, merges discovered in-scope URLs into `aggregator` and `all_endpoints.txt` (keeping `all_endpoints.txt` as the sole `.txt` output file and zero `.txt` files in `--mode subdomains`).
+- **Tool Health & Reporting Integration**:
+  - Registered `pathplunderer` and `dirb` in `tool_health.py` (`TOOL_SPECS`, now 25 external binaries) and `doctor.py` (`EXTERNAL_TOOLS`).
+  - Added optional **Segment 10: Optional Directory Scanning** across CLI, `report.html`, `report.docx`, `report.pdf`, and `--json` (`report.json`).
+
 ## [4.7.0] - 2026-12-22
 
 ### Added

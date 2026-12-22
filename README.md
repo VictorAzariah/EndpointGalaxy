@@ -14,7 +14,7 @@
 [![Python](https://img.shields.io/badge/Python-3.9%2B-blue?style=flat-square&logo=python)](https://python.org)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-purple?style=flat-square)](https://github.com/VictorAzariah/EndpointGalaxy)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-4.7.0-orange?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-4.8.0-orange?style=flat-square)](CHANGELOG.md)
 
 </div>
 
@@ -68,7 +68,8 @@ It combines **15+ passive intelligence sources**, organization-name discovery, m
   - **Active Nmap Port Scanning**: runs `nmap -p- -sS -Pn -n --min-rate 140 <host> --open -sVC` across unique resolving IPs (with automatic `-sT` fallback if raw-socket/Npcap privileges are unavailable)
   - **Extended Passive Red-Team Checks (`endpointgalaxy/passive_redteam.py`, `--no-extended-passive`)**: TLS certificate & protocol posture (SANs, expiry, `< TLSv1.2`), HTTP security headers/CORS/cookies/WAF/tech-stack fingerprinting, extended email auth (MTA-STS, TLS-RPT, BIMI, 14 DKIM selectors, SPF lookup depth, DMARC `pct`/`rua`), SaaS & Entra ID/OIDC tenant + SRV fingerprinting, BGP/ASN/netblock summary, passive cloud storage bucket & external workspace references, npm/PyPI/Docker Hub/GitLab/SwaggerHub footprint, well-known files (`security.txt`, Android/iOS app links, `crossdomain.xml`, sensitive `robots.txt` rules, pure-Python Shodan `http.favicon.hash`), linked social profiles, high-value subdomain naming patterns, and tailored OSINT dork pivots
 - **Curated 1,441-word active DNS brute-force wordlist**: enabled by default in `--mode both` and `--company` modes
-- **API credential preflight & tool health**: `--preflight` safely validates configured keys before scanning; `--check-tools` audits 23 external binaries plus Common Crawl and Wayback APIs; scan startup lists both available and missing external tools
+- **API credential preflight & tool health**: `--preflight` safely validates configured keys before scanning; `--check-tools` audits 25 external binaries plus Common Crawl and Wayback APIs; scan startup lists both available and missing external tools
+- **Optional directory scanning (`--dir-scan {auto,pathplunderer,dirb}`)**: opt-in directory discovery on alive in-scope (`2xx`/`3xx`) endpoints (disabled by default; no 403/WAF bypass flags; masks any secrets reported by PathPlunderer JSONL; supports `--dir-wordlist`, `--dir-max-targets`, and `--dir-timeout`)
 
 ---
 
@@ -77,7 +78,7 @@ It combines **15+ passive intelligence sources**, organization-name discovery, m
 - **Python**: 3.9 or higher (tested on 3.9–3.13)
 - **Operating Systems**: Windows 10 / 11, Kali Linux, Ubuntu, Debian, and other standard Linux distributions
 - **Python packages**: `httpx`, `tldextract`, `idna`, `colorama`, `dnspython`, `requests`
-- **Optional external tools**: `subfinder`, `amass`, `assetfinder`, `findomain`, `dnsx`, `puredns`, `shuffledns`, `massdns`, `waybackurls`, `gau`, `gospider`, `hakrawler`, `katana`, `dnsgen`, `altdns`, `theHarvester`, `nmap`, `trufflehog`, `gitleaks`, `gitdorker`, `whois`, `dig` (core scans run without any external tools installed)
+- **Optional external tools**: `subfinder`, `amass`, `assetfinder`, `findomain`, `dnsx`, `puredns`, `shuffledns`, `massdns`, `waybackurls`, `gau`, `gospider`, `hakrawler`, `katana`, `pathplunderer`, `dirb`, `dnsgen`, `altdns`, `theHarvester`, `nmap`, `trufflehog`, `gitleaks`, `gitdorker`, `whois`, `dig` (core scans run without any external tools installed)
 
 ---
 
@@ -266,6 +267,10 @@ endpointgalaxy example.com --company "Acme Corp" \
 |---|---|
 | `--alive` | Probe all in-scope endpoints for HTTP status codes |
 | `--no-http-probe` | Skip HTTP probing of hosts and sensitive URLs |
+| `--dir-scan TOOL` | Optional directory scan on alive endpoints: `auto`, `pathplunderer`, or `dirb` |
+| `--dir-wordlist PATH` | Custom wordlist for `--dir-scan` (`pathplunderer -w` / `dirb` wordlist) |
+| `--dir-max-targets N` | Max alive endpoints scanned by `--dir-scan` (default: `10`) |
+| `--dir-timeout SECS` | Per-target timeout in seconds for `--dir-scan` (default: `180`) |
 
 ### 8. API Configuration
 | Option | Environment Variable | Service |

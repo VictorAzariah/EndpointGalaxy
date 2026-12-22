@@ -124,6 +124,7 @@ def _unpack_report(report_data: Dict[str, Any]) -> Dict[str, Any]:
         "src_counts": report_data.get("source_counts") or {},
         "tool_counts": endpoints.get("tool_counts") or {},
         "src_errors": endpoints.get("source_errors") or {},
+        "dir_scan": report_data.get("dir_scan") or {},
     }
 
 
@@ -454,6 +455,10 @@ def print_segmented_cli_report(
     src_counts = ctx["src_counts"]
     tool_counts = ctx["tool_counts"]
     src_errors = ctx["src_errors"]
+    dir_scan = ctx["dir_scan"]
+    ds_findings = dir_scan.get("findings") or []
+    ds_secrets = dir_scan.get("secrets_masked") or []
+    ds_errors = dir_scan.get("errors") or []
 
     _print_cli_section(
         f"SCAN REPORT SUMMARY :: {report_data.get('target', '')}",
@@ -480,6 +485,8 @@ def print_segmented_cli_report(
         ("Company-Candidate Endpoints", len(company_eps)),
         ("Out-of-Scope Excluded URLs", len(excluded_eps)),
     ]
+    if dir_scan.get("enabled") or ds_findings:
+        kv_rows.append(("Directory Scan Findings", len(ds_findings)))
     _print_cli_table(["Metric", "Count"], kv_rows, col_widths=(36, 12), empty_msg="")
 
     if preflight or src_errors or avail_tools or missing_tools:
@@ -831,6 +838,49 @@ def print_segmented_cli_report(
         else:
             safe_print("    (0 in-scope endpoints collected)")
 
+    if dir_scan.get("enabled") or ds_findings:
+        ds_tool = dir_scan.get("tool_used") or dir_scan.get("tool_requested") or "dir-scan"
+        _print_cli_section(f"DIRECTORY SCANNING ({ds_tool.upper()})", f"status={dir_scan.get('status', '-')}, findings={len(ds_findings)}")
+        _print_cli_table(
+            ["Directory Scan Field", "Value"],
+            [
+                ("Tool Requested / Used", f"{dir_scan.get('tool_requested') or '-'} / {dir_scan.get('tool_used') or '-'}"),
+                ("Status", dir_scan.get("status") or "-"),
+                ("Targets Scanned", len(dir_scan.get("targets_scanned") or [])),
+                ("Detail", dir_scan.get("detail") or "-"),
+            ],
+            col_widths=(26, 76),
+            tone_cols=(1,),
+        )
+        _print_cli_table(
+            ["Tool", "Status", "Size", "Note / Type", "URL"],
+            [
+                (
+                    f.get("tool", ""),
+                    f.get("status", 0),
+                    f.get("size", 0),
+                    f.get("note") or f.get("content_type") or "-",
+                    f.get("url", ""),
+                )
+                for f in ds_findings[:100]
+            ],
+            col_widths=(14, 7, 8, 18, 55),
+            tone_cols=(0, 1),
+            empty_msg="  No directory-scan paths discovered.",
+        )
+        if ds_secrets:
+            safe_print(COLORS.Style.BRIGHT + COLORS.Fore.RED + f"\n  [10B] PathPlunderer Masked Secrets ({len(ds_secrets)})")
+            _print_cli_table(
+                ["Secret Type", "Masked Value", "URL"],
+                [(s.get("type", ""), s.get("masked_value", ""), s.get("url", "")) for s in ds_secrets],
+                col_widths=(24, 24, 54),
+                tone_cols=(0,),
+            )
+        if ds_errors:
+            safe_print(COLORS.Style.BRIGHT + COLORS.Fore.YELLOW + f"\n  [10C] Directory Scan Warnings ({len(ds_errors)})")
+            for err_msg in ds_errors:
+                safe_print(f"    - {err_msg}")
+
     if saved_paths:
         _print_cli_section("SAVED OUTPUT ARTIFACTS")
         _print_cli_table(
@@ -915,6 +965,10 @@ def render_html_report(report_data: Dict[str, Any]) -> str:
     tool_counts = ctx["tool_counts"]
     src_counts = ctx["src_counts"]
     src_errors = ctx["src_errors"]
+    dir_scan = ctx["dir_scan"]
+    ds_findings = dir_scan.get("findings") or []
+    ds_secrets = dir_scan.get("secrets_masked") or []
+    ds_errors = dir_scan.get("errors") or []
 
     kpis = [
         ("Resolved Subdomains", summary.get("valid_resolved", 0), "kpi-good"),
@@ -1234,6 +1288,62 @@ def render_html_report(report_data: Dict[str, Any]) -> str:
         empty_msg="No out-of-scope URLs excluded.",
     )
 
+    ds_nav_link = ""
+    ds_section_html = ""
+    if dir_scan.get("enabled") or ds_findings:
+        ds_tool = html.escape(str(dir_scan.get("tool_used") or dir_scan.get("tool_requested") or "dir-scan"))
+        ds_meta_tbl = _html_table(
+            ["Directory Scan Field", "Value"],
+            [
+                ("Tool Requested / Used", f"{dir_scan.get('tool_requested') or '-'} / {dir_scan.get('tool_used') or '-'}"),
+                ("Status", dir_scan.get("status") or "-"),
+                ("Targets Scanned", len(dir_scan.get("targets_scanned") or [])),
+                ("Findings", len(ds_findings)),
+                ("Detail", dir_scan.get("detail") or "-"),
+            ],
+            badge_cols=(1,),
+        )
+        ds_findings_tbl = _html_table(
+            ["Tool", "Status", "Size", "Content-Type", "Note", "URL"],
+            [
+                (
+                    f.get("tool", ""),
+                    f.get("status", 0),
+                    f.get("size", 0),
+                    f.get("content_type", "") or "-",
+                    f.get("note", "") or "-",
+                    f.get("url", ""),
+                )
+                for f in ds_findings
+            ],
+            badge_cols=(0, 1),
+            mono_cols=(5,),
+            empty_msg="No directory-scan paths discovered.",
+        )
+        ds_secrets_tbl = _html_table(
+            ["Secret Type", "Masked Value", "URL"],
+            [(s.get("type", ""), s.get("masked_value", ""), s.get("url", "")) for s in ds_secrets],
+            badge_cols=(0,),
+            mono_cols=(1, 2),
+            empty_msg="No masked secrets reported by directory scanner.",
+        )
+        ds_err_tbl = (
+            "<h3>10.3 Warnings / Errors</h3>" + _html_table(["Error"], [(e,) for e in ds_errors])
+            if ds_errors else ""
+        )
+        ds_nav_link = '<a href="#sec-dir-scan">Dir Scan</a>'
+        ds_section_html = f"""
+  <section id="sec-dir-scan" class="section accent-cyan">
+    <div class="section-hdr"><h2>10. Optional Directory Scanning ({ds_tool})</h2></div>
+    <input class="filter-box" type="search" placeholder="Filter directory-scan findings..." oninput="filterSection(this, 'sec-dir-scan')">
+    {ds_meta_tbl}
+    <h3>10.1 Discovered Paths ({len(ds_findings)})</h3>
+    {ds_findings_tbl}
+    <h3>10.2 Masked Secrets ({len(ds_secrets)})</h3>
+    {ds_secrets_tbl}
+    {ds_err_tbl}
+  </section>"""
+
     company_chip = f'<span class="chip">Company: {html.escape(company)}</span>' if company else ""
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -1362,6 +1472,7 @@ h3 {{ margin: 18px 0 10px; font-size: 15px; color: #cbd5e1; }}
     <a href="#sec-recon">OSINT Recon</a>
     <a href="#sec-ports">Nmap &amp; Services</a>
     <a href="#sec-passive-rt">Passive Red-Team</a>
+    {ds_nav_link}
   </nav>
 
   <section id="sec-overview" class="kpi-grid">{kpi_html}</section>
@@ -1493,6 +1604,7 @@ h3 {{ margin: 18px 0 10px; font-size: 15px; color: #cbd5e1; }}
     {hv_sub_table}
     {dork_table}
   </section>
+  {ds_section_html}
 
   <footer class="footer">
     Generated by EndpointGalaxy v{html.escape(__version__)} &mdash; In-scope endpoints also exported to <code>all_endpoints.txt</code>.
@@ -1663,6 +1775,10 @@ def build_docx_bytes(report_data: Dict[str, Any]) -> bytes:
     tool_counts = ctx["tool_counts"]
     src_counts = ctx["src_counts"]
     src_errors = ctx["src_errors"]
+    dir_scan = ctx["dir_scan"]
+    ds_findings = dir_scan.get("findings") or []
+    ds_secrets = dir_scan.get("secrets_masked") or []
+    ds_errors = dir_scan.get("errors") or []
 
     parts: List[str] = []
 
@@ -2058,6 +2174,53 @@ def build_docx_bytes(report_data: Dict[str, Any]) -> bytes:
     parts.append(_docx_table(["High-Value Subdomain", "Keywords"], r_ctx["hv_subs"], col_widths_dxa=(7680, 7680), mono_cols=(0,), empty_msg="No high-value naming patterns flagged."))
     parts.append(_docx_table(["Engine", "OSINT Pivot Query"], r_ctx["dork_rows"], col_widths_dxa=(3200, 12160), mono_cols=(1,), empty_msg="No OSINT pivots generated."))
 
+    if dir_scan.get("enabled") or ds_findings:
+        ds_tool = dir_scan.get("tool_used") or dir_scan.get("tool_requested") or "dir-scan"
+        parts.append(_docx_section_header(f"10. Optional Directory Scanning ({ds_tool})", "#06B6D4"))
+        parts.append(_docx_table(
+            ["Directory Scan Field", "Value"],
+            [
+                ("Tool Requested / Used", f"{dir_scan.get('tool_requested') or '-'} / {dir_scan.get('tool_used') or '-'}"),
+                ("Status", dir_scan.get("status") or "-"),
+                ("Targets Scanned", len(dir_scan.get("targets_scanned") or [])),
+                ("Findings", len(ds_findings)),
+                ("Detail", dir_scan.get("detail") or "-"),
+            ],
+            col_widths_dxa=(4200, 11160),
+            tone_cols=(1,),
+        ))
+        parts.append(_docx_sub_header(f"10.1 Discovered Paths ({len(ds_findings)})"))
+        parts.append(_docx_table(
+            ["Tool", "Status", "Size", "Content-Type", "Note", "URL"],
+            [
+                (
+                    f.get("tool", ""),
+                    f.get("status", 0),
+                    f.get("size", 0),
+                    f.get("content_type", "") or "-",
+                    f.get("note", "") or "-",
+                    f.get("url", ""),
+                )
+                for f in ds_findings
+            ],
+            col_widths_dxa=(1800, 900, 1000, 2100, 2200, 7360),
+            tone_cols=(0, 1),
+            mono_cols=(5,),
+            empty_msg="No directory-scan paths discovered.",
+        ))
+        if ds_secrets:
+            parts.append(_docx_sub_header(f"10.2 Masked Secrets ({len(ds_secrets)})"))
+            parts.append(_docx_table(
+                ["Secret Type", "Masked Value", "URL"],
+                [(s.get("type", ""), s.get("masked_value", ""), s.get("url", "")) for s in ds_secrets],
+                col_widths_dxa=(3200, 3400, 8760),
+                tone_cols=(0,),
+                mono_cols=(1, 2),
+            ))
+        if ds_errors:
+            parts.append(_docx_sub_header("10.3 Warnings / Errors"))
+            parts.append(_docx_table(["Error"], [(e,) for e in ds_errors], col_widths_dxa=(15360,)))
+
     body_xml = "".join(parts)
     document_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -2399,6 +2562,10 @@ def build_pdf_bytes(report_data: Dict[str, Any]) -> bytes:
     tool_counts = ctx["tool_counts"]
     src_counts = ctx["src_counts"]
     src_errors = ctx["src_errors"]
+    dir_scan = ctx["dir_scan"]
+    ds_findings = dir_scan.get("findings") or []
+    ds_secrets = dir_scan.get("secrets_masked") or []
+    ds_errors = dir_scan.get("errors") or []
 
     pdf = _PdfReportBuilder(target)
     sub_meta = f"Target: {target}  |  Mode: {mode}  |  Version: v{__version__}  |  Generated: {generated_at}" + (
@@ -2731,6 +2898,53 @@ def build_pdf_bytes(report_data: Dict[str, Any]) -> bytes:
     pdf.draw_table(["Platform", "Profile URL", "Found On"], r_ctx["social_rows"], col_widths=(120.0, 330.0, 328.0), tone_cols=(0,), mono_cols=(1,), empty_msg="No official social links extracted.")
     pdf.draw_table(["High-Value Subdomain", "Keywords"], r_ctx["hv_subs"], col_widths=(360.0, 418.0), mono_cols=(0,), empty_msg="No high-value naming patterns flagged.")
     pdf.draw_table(["Engine", "OSINT Pivot Query"], r_ctx["dork_rows"], col_widths=(150.0, 628.0), mono_cols=(1,), empty_msg="No OSINT pivots generated.")
+
+    if dir_scan.get("enabled") or ds_findings:
+        ds_tool = dir_scan.get("tool_used") or dir_scan.get("tool_requested") or "dir-scan"
+        pdf.draw_section_banner(f"10. Optional Directory Scanning ({ds_tool})", _SECTION_COLORS["cyan"][1])
+        pdf.draw_table(
+            ["Directory Scan Field", "Value"],
+            [
+                ("Tool Requested / Used", f"{dir_scan.get('tool_requested') or '-'} / {dir_scan.get('tool_used') or '-'}"),
+                ("Status", dir_scan.get("status") or "-"),
+                ("Targets Scanned", len(dir_scan.get("targets_scanned") or [])),
+                ("Findings", len(ds_findings)),
+                ("Detail", dir_scan.get("detail") or "-"),
+            ],
+            col_widths=(200.0, 578.0),
+            tone_cols=(1,),
+        )
+        pdf.draw_sub_heading(f"10.1 Discovered Paths ({len(ds_findings)})")
+        pdf.draw_table(
+            ["Tool", "Status", "Size", "Content-Type", "Note", "URL"],
+            [
+                (
+                    f.get("tool", ""),
+                    f.get("status", 0),
+                    f.get("size", 0),
+                    f.get("content_type", "") or "-",
+                    f.get("note", "") or "-",
+                    f.get("url", ""),
+                )
+                for f in ds_findings
+            ],
+            col_widths=(85.0, 48.0, 56.0, 105.0, 104.0, 380.0),
+            tone_cols=(0, 1),
+            mono_cols=(5,),
+            empty_msg="No directory-scan paths discovered.",
+        )
+        if ds_secrets:
+            pdf.draw_sub_heading(f"10.2 Masked Secrets ({len(ds_secrets)})")
+            pdf.draw_table(
+                ["Secret Type", "Masked Value", "URL"],
+                [(s.get("type", ""), s.get("masked_value", ""), s.get("url", "")) for s in ds_secrets],
+                col_widths=(160.0, 180.0, 438.0),
+                tone_cols=(0,),
+                mono_cols=(1, 2),
+            )
+        if ds_errors:
+            pdf.draw_sub_heading("10.3 Warnings / Errors")
+            pdf.draw_table(["Error"], [(e,) for e in ds_errors], col_widths=(778.0,))
     return pdf.to_bytes()
 
 

@@ -54,6 +54,8 @@ EXTERNAL_TOOLS: List[Tuple[str, List[str], str]] = [
     ("gospider", ["gospider"], "Web crawler"),
     ("hakrawler", ["hakrawler"], "Fast Go web crawler"),
     ("katana", ["katana"], "Next-gen web crawler"),
+    ("pathplunderer", ["pathplunderer", "PathPlunderer"], "Directory scanner (optional --dir-scan)"),
+    ("dirb", ["dirb"], "HTTP directory scanner (optional --dir-scan)"),
     ("dig", ["dig"], "DNS lookup / AXFR fallback"),
     ("git", ["git"], "Git client for repo self-updates"),
 ]
