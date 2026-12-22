@@ -4,6 +4,26 @@ All notable changes to EndpointGalaxy (`endpointgalaxy`) are documented in this 
 
 The format follows [Semantic Versioning](https://semver.org/).
 
+## [4.7.0] - 2026-12-22
+
+### Added
+- **Default Live Crawling & Multi-File Secret/Path Scanning Across All Modes (`engine.py`)**:
+  - Lifted `crawl_live_host()` and `scan_potential_files()` outside endpoint-only branching so `--mode subdomains`, `--mode endpoints`, and `--mode both` all crawl permissive live hosts (`HTTP < 400`) and scan discovered/crawled potential files for masked secrets and leaked file paths by default (still honoring `--no-crawl`, `--no-js-secrets` / `--no-file-secrets`, `--no-http-probe`, and `--offline`, and keeping zero `.txt` files in `--mode subdomains`).
+- **Extended Passive Red-Team Attack-Surface Analysis (`endpointgalaxy/passive_redteam.py`, `--no-extended-passive`)** enabled by default in `--company` and `--mode both`:
+  - **TLS / SSL Certificates & Protocol Posture**: issuer, CN, SANs, expiry window, trust/hostname errors, and deprecated `< TLSv1.2` detection.
+  - **HTTP Security Headers, CORS, Cookies, WAF/CDN & Tech Stack**: HSTS/CSP/XFO/XCTO/Referrer-Policy/Permissions-Policy, wildcard CORS + credentials, version banner leaks, insecure session cookie flags, WAF/CDN, CMS, and framework detection.
+  - **Extended Email Authentication**: MTA-STS (+ policy mode), TLS-RPT, BIMI, 14 common DKIM selectors, RFC 7208 SPF DNS-lookup limit (`> 10`), and DMARC `pct`/`rua` checks.
+  - **SaaS, IdP / Entra ID Tenant & SRV Fingerprinting**: 35+ TXT/MX SaaS provider signatures, DNS SRV records, Microsoft Entra ID tenant ID, and `/.well-known/openid-configuration`.
+  - **BGP / ASN & Netblock Summary**: IP → ASN/org/CIDR prefix/country via `ipinfo.io` and `api.bgpview.io`.
+  - **Passive Cloud Storage Buckets & Workspace Links**: regex extraction over collected URLs/bodies for AWS S3, Azure Blob, GCP Storage, DigitalOcean Spaces, Firebase, Cloudflare R2, Backblaze B2, and public Trello/Notion/Atlassian/Slack/Discord/Figma/Airtable/SharePoint/Google Docs links.
+  - **External Dev & API Footprint**: npm, PyPI, Docker Hub, GitLab public projects, and SwaggerHub public specs.
+  - **Well-Known Files, Mobile App Links & Shodan Favicon Hash**: `security.txt` (expiry check), `assetlinks.json`, `apple-app-site-association`, sensitive `robots.txt` rules, wildcard `crossdomain.xml`/`clientaccesspolicy.xml`, `humans.txt`, `ads.txt`, and pure-Python signed `mmh3` Shodan `http.favicon.hash`.
+  - **OSINT Pivots**: linked official social/bug-bounty profiles, high-value subdomain naming patterns, and tailored Shodan/Censys/Google/GitHub/crt.sh pivot queries.
+- **Segmented Segment 9 Reporting**: rendered across CLI, HTML, DOCX, PDF, and `--json` (`report.json`).
+
+### Fixed
+- Removed a duplicate Segment 7 & 8 section insertion in `build_docx_bytes()` inside `endpointgalaxy/reporting.py` (covered by a new regression assertion).
+
 ## [4.6.0] - 2026-12-22
 
 ### Added

@@ -171,6 +171,7 @@ Environment variables:
     g_company.add_argument("--no-emails", action="store_true", help="Skip multi-source surface-web email scraping")
     g_company.add_argument("--no-github-recon", action="store_true", help="Skip GitHub repo discovery and TruffleHog/GitLeaks secret recon")
     g_company.add_argument("--no-management", action="store_true", help="Skip public digital media senior management scraping")
+    g_company.add_argument("--no-extended-passive", action="store_true", help="Skip extended passive red-team checks (TLS, headers, DKIM/MTA-STS, SaaS/IdP, ASN, buckets, registries, well-known)")
     g_company.add_argument("--no-port-scan", action="store_true", help="Skip Nmap port scanning on resolving hosts")
     g_company.add_argument("--nmap-max-hosts", type=int, default=5, metavar="N", help="Max unique resolving IPs for Nmap port scan (default: 5)")
     g_company.add_argument("--nmap-timeout", type=int, default=300, metavar="SECS", help="Per-host Nmap timeout in seconds (default: 300)")
@@ -195,10 +196,10 @@ Environment variables:
     g_ep.add_argument("--no-robots", action="store_true", help="Skip robots.txt and sitemap.xml parsing")
     g_ep.add_argument("--no-wayback", action="store_true", help="Skip Wayback Machine CDX API collection")
     g_ep.add_argument("--no-commoncrawl", action="store_true", help="Skip CommonCrawl index collection")
-    g_ep.add_argument("--no-crawl", action="store_true", help="Skip built-in PathPlunderer-style live page crawling")
+    g_ep.add_argument("--no-crawl", action="store_true", help="Skip built-in PathPlunderer-style live page crawling (default: enabled in all modes)")
     g_ep.add_argument("--crawl-depth", type=int, default=3, metavar="N", help="Max recursive depth for live page crawling (default: 3)")
     g_ep.add_argument("--crawl-max-pages", type=int, default=120, metavar="N", help="Max pages crawled per live host (default: 120)")
-    g_ep.add_argument("--no-js-secrets", "--no-file-secrets", dest="no_js_secrets", action="store_true", help="Skip scanning potential files (JS/HTML/JSON/YAML/ENV/XML/config) for secrets & file paths")
+    g_ep.add_argument("--no-js-secrets", "--no-file-secrets", dest="no_js_secrets", action="store_true", help="Skip scanning potential files for secrets & file paths (default: enabled in all modes)")
     g_ep.add_argument("--js-max-files", "--max-secret-files", dest="js_max_files", type=int, default=150, metavar="N", help="Max potential files to scan for secrets & file paths (default: 150)")
 
     # 7. HTTP Probing

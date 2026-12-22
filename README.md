@@ -14,7 +14,7 @@
 [![Python](https://img.shields.io/badge/Python-3.9%2B-blue?style=flat-square&logo=python)](https://python.org)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-purple?style=flat-square)](https://github.com/VictorAzariah/EndpointGalaxy)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-4.6.0-orange?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-4.7.0-orange?style=flat-square)](CHANGELOG.md)
 
 </div>
 
@@ -53,7 +53,7 @@ It combines **15+ passive intelligence sources**, organization-name discovery, m
 - **Wayback Machine** (`CDX` API with `resumeKey` pagination + `waybackurls`) in **both** individual domain mode and `--company` mode
 - **CommonCrawl** (dynamic latest `cdx-api` indices via `collinfo.json`, pagination, and custom `--cc-index`)
 - **AlienVault OTX** & **URLScan.io** (scope-prioritized)
-- **Crawlers**: built-in PathPlunderer-style `LivePageCrawler` (right-page HTML/JS/CSS/sitemap/open-directory crawling with SPA deduplication & static-junk filtering) + external `gau` / `getallurls`, `gospider`, `hakrawler`, `katana`
+- **Crawlers & multi-file secrets in all modes by default**: built-in PathPlunderer-style `LivePageCrawler` (right-page HTML/JS/CSS/sitemap/open-directory crawling with SPA deduplication & static-junk filtering) + external `gau`, `gospider`, `hakrawler`, `katana`, and multi-file secret/path extraction run across `subdomains`, `endpoints`, and `both` modes by default (unless disabled via `--no-crawl`, `--no-js-secrets`/`--no-file-secrets`, `--no-http-probe`, or `--offline`)
 - **403 & error-host resilience**: passive/archive discovery continues cleanly even when live targets return `401`, `403`, `404`, `429`, `5xx`, timeouts, or TLS errors
 - **Non-destructive subdomain takeover checks**: correlates dangling `CNAME` records and provider fingerprints (`potential` to `manually_verified`), suppressing generic 404/NXDOMAIN false positives
 - **Context-aware sensitive URL classification**: structural scoring over path segments, extensions, filenames, and query parameter metadata instead of noisy substring matching
@@ -66,6 +66,7 @@ It combines **15+ passive intelligence sources**, organization-name discovery, m
   - **GitHub Recon**: discovers company orgs & repositories and hunts secrets via `trufflehog`, `gitleaks`, `gitdorker` (`gitdocker` alias), and native GitHub API inspection
   - **Digital Media Senior Management Disclosures**: parses public corporate leadership/team pages, JSON-LD `Person` schemas, public Wikipedia entries, and GitHub org profiles
   - **Active Nmap Port Scanning**: runs `nmap -p- -sS -Pn -n --min-rate 140 <host> --open -sVC` across unique resolving IPs (with automatic `-sT` fallback if raw-socket/Npcap privileges are unavailable)
+  - **Extended Passive Red-Team Checks (`endpointgalaxy/passive_redteam.py`, `--no-extended-passive`)**: TLS certificate & protocol posture (SANs, expiry, `< TLSv1.2`), HTTP security headers/CORS/cookies/WAF/tech-stack fingerprinting, extended email auth (MTA-STS, TLS-RPT, BIMI, 14 DKIM selectors, SPF lookup depth, DMARC `pct`/`rua`), SaaS & Entra ID/OIDC tenant + SRV fingerprinting, BGP/ASN/netblock summary, passive cloud storage bucket & external workspace references, npm/PyPI/Docker Hub/GitLab/SwaggerHub footprint, well-known files (`security.txt`, Android/iOS app links, `crossdomain.xml`, sensitive `robots.txt` rules, pure-Python Shodan `http.favicon.hash`), linked social profiles, high-value subdomain naming patterns, and tailored OSINT dork pivots
 - **Curated 1,441-word active DNS brute-force wordlist**: enabled by default in `--mode both` and `--company` modes
 - **API credential preflight & tool health**: `--preflight` safely validates configured keys before scanning; `--check-tools` audits 23 external binaries plus Common Crawl and Wayback APIs; scan startup lists both available and missing external tools
 
@@ -227,6 +228,7 @@ endpointgalaxy example.com --company "Acme Corp" \
 | `--no-emails` | Skip multi-source surface-web email scraping |
 | `--no-github-recon` | Skip GitHub repo discovery and TruffleHog/GitLeaks secret recon |
 | `--no-management` | Skip public digital media senior management scraping |
+| `--no-extended-passive` | Skip extended passive red-team checks (TLS, headers, DKIM/MTA-STS, SaaS/IdP, ASN, buckets, registries, well-known) |
 | `--no-port-scan` | Skip Nmap port scanning on resolving hosts |
 | `--nmap-max-hosts N` | Max unique resolving IPs for Nmap port scan (default: `5`) |
 | `--nmap-timeout SECS` | Per-host Nmap timeout in seconds (default: `300`) |

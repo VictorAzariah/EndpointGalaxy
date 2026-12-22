@@ -19,6 +19,7 @@ from .config import get_managed_tools_dir
 from .dns_engine import MultiResolver, _DNSPYTHON_AVAILABLE
 from .js_secrets import _mask_found_secret, scan_file_content
 from .models import DnsStatus
+from .passive_redteam import run_extended_passive_redteam_checks
 from .utils import (
     COLORS,
     DiagnosticLogger,
@@ -1548,6 +1549,7 @@ def run_comprehensive_recon(
     host_ips: Optional[Dict[str, List[str]]] = None,
     crawled_bodies: Optional[Dict[str, Tuple[int, str, str]]] = None,
     crawled_urls: Iterable[str] = (),
+    subdomain_names: Sequence[str] = (),
     resolver: Optional[MultiResolver] = None,
     logger: Optional[DiagnosticLogger] = None,
 ) -> Dict[str, Any]:
@@ -1570,6 +1572,7 @@ def run_comprehensive_recon(
         "email_source_stats": {},
         "github_recon": {},
         "senior_management": [],
+        "extended_passive": {},
         "port_scan": {"status": "skipped", "detail": "", "scans": []},
     }
 
@@ -1632,6 +1635,24 @@ def run_comprehensive_recon(
             company,
             crawled_bodies=crawled_bodies,
             github_orgs=(recon_out.get("github_recon") or {}).get("organizations") or (),
+            timeout=timeout,
+            logger=logger,
+        )
+
+    if not getattr(args, "no_extended_passive", False):
+        dns_recs = (recon_out.get("dns_mx_audit") or {}).get("records") or {}
+        mx_exch = [m.get("exchange", "") for m in ((recon_out.get("dns_mx_audit") or {}).get("mx_details") or []) if m.get("exchange")]
+        recon_out["extended_passive"] = run_extended_passive_redteam_checks(
+            domain,
+            company=company,
+            host_ips=host_ips,
+            dns_txt_recs=dns_recs.get("TXT") or (),
+            dmarc_recs=dns_recs.get("DMARC") or (),
+            mx_exchanges=mx_exch,
+            crawled_bodies=crawled_bodies,
+            crawled_urls=crawled_urls,
+            subdomain_names=subdomain_names,
+            ipinfo_token=keys.get("ipinfo", ""),
             timeout=timeout,
             logger=logger,
         )

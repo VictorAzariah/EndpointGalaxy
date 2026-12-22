@@ -50,6 +50,7 @@ from .endpoints import (
 from .models import (
     DnsStatus,
     DomainRecord,
+    EndpointRecord,
     ExtractedFilePathFinding,
     JsSecretFinding,
     RejectedCandidate,
@@ -703,7 +704,10 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
     sensitive_findings: List[SensitiveFinding] = []
     js_secret_findings: List[JsSecretFinding] = []
     file_path_findings: List[ExtractedFilePathFinding] = []
+    crawler_js_cache: Dict[str, Tuple[int, str, str]] = {}
     crawler_text_cache: Dict[str, Tuple[int, str, str]] = {}
+    crawled_urls_all: Set[str] = set()
+    host_http_map: Dict[str, Tuple[Optional[int], str]] = {}
     alive_lines: List[str] = []
     alive_detailed_rows: List[Dict[str, Any]] = []
     domain_hosts_rows: List[Dict[str, Any]] = []
@@ -712,14 +716,31 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
     aggregator: Optional[EndpointAggregator] = None
     all_endpoints_path: Optional[Path] = None
 
+    # Default crawl targets (used by all modes: subdomains, endpoints, both)
+    company_assets_all = sorted(
+        r.domain for r in collector.records.values()
+        if r.scope == ScopeType.COMPANY_ASSET and r.category == ValidationCategory.VALID_RESOLVED
+    )
+    crawl_targets = sorted(
+        {domain}
+        | {
+            r.domain
+            for r in collector.records.values()
+            if r.category == ValidationCategory.VALID_RESOLVED
+            and is_in_scope(r.domain, domain)
+        }
+        | set(company_assets_all if not getattr(args, "strict_scope", False) else ())
+    )
+
     if not do_endpoints:
-        all_hosts = sorted(subdomains)
+        all_hosts = sorted(set(subdomains) | set(crawl_targets))
         if all_hosts and not getattr(args, "no_http_probe", False):
             try:
                 domain_results = asyncio.run(gather_domains_detailed(all_hosts, args.domain_concurrency, args.timeout))
             except Exception:
                 domain_results = []
             for host, code, p_status, p_err in sorted(domain_results or [], key=lambda x: x[0]):
+                host_http_map[host] = (code, p_status)
                 if host in collector.records:
                     collector.records[host].http_status = code
                     collector.records[host].compute_confidence()
@@ -734,10 +755,7 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
                     domain_hosts_rows.append({"host": h, "status_label": "NOT_TESTED", "http_status": None, "probe_status": "not_tested", "error": ""})
     else:
         logger.info("\n[Endpoint Collection Phase]", COLORS.Fore.MAGENTA)
-        company_assets = sorted(
-            r.domain for r in collector.records.values()
-            if r.scope == ScopeType.COMPANY_ASSET and r.category == ValidationCategory.VALID_RESOLVED
-        )
+        company_assets = company_assets_all
         aggregator = EndpointAggregator(
             domain,
             company_domains=company_assets,
@@ -755,9 +773,9 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
             }
             | set(company_assets if not getattr(args, "strict_scope", False) else ())
         )
+        crawl_targets = target_subs
 
         # Pre-check root HTTP status for resolved hosts so 403/404/timeout hosts still get archive coverage
-        host_http_map: Dict[str, Tuple[Optional[int], str]] = {}
         if not getattr(args, "no_http_probe", False):
             live_candidates = [
                 h for h in target_subs
@@ -810,55 +828,61 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
             except Exception as exc:
                 logger.error(f"    [!] error on {sub}: {exc}")
 
-        # Built-in PathPlunderer-style live page crawling on permissive (< 400) live hosts
-        crawler_js_cache: Dict[str, Tuple[int, str, str]] = {}
-        if (
-            not getattr(args, "no_crawl", False)
-            and not getattr(args, "no_http_probe", False)
-            and not getattr(args, "offline", False)
-        ):
-            crawl_depth = int(getattr(args, "crawl_depth", 3) or 3)
-            crawl_max_pages = int(getattr(args, "crawl_max_pages", 120) or 120)
-            for sub in target_subs:
-                h_code, h_pstatus = host_http_map.get(sub, (None, "not_tested"))
-                if h_code is None or h_code >= 400 or h_pstatus in ("timeout", "tls_error", "connection_error"):
-                    continue
-                if not getattr(args, "quiet", False):
-                    logger.info(
-                        f"[*] Live-crawling right pages on {sub} (depth={crawl_depth}, max_pages={crawl_max_pages})...",
-                        COLORS.Fore.CYAN,
-                    )
-                existing_seeds = [
+    # Built-in PathPlunderer-style live page crawling in ALL modes by default (unless disabled)
+    if (
+        not getattr(args, "no_crawl", False)
+        and not getattr(args, "no_http_probe", False)
+        and not getattr(args, "offline", False)
+    ):
+        crawl_depth = int(getattr(args, "crawl_depth", 3) or 3)
+        crawl_max_pages = int(getattr(args, "crawl_max_pages", 120) or 120)
+        for sub in crawl_targets:
+            h_code, h_pstatus = host_http_map.get(sub, (None, "not_tested"))
+            if h_code is None or h_code >= 400 or h_pstatus in ("timeout", "tls_error", "connection_error"):
+                continue
+            if not getattr(args, "quiet", False):
+                logger.info(
+                    f"[*] Live-crawling right pages on {sub} (depth={crawl_depth}, max_pages={crawl_max_pages})...",
+                    COLORS.Fore.CYAN,
+                )
+            existing_seeds = (
+                [
                     u for u, rec in aggregator.records.items()
                     if rec.host == sub and not rec.is_js
                 ][:20]
-                try:
-                    crawl_res = crawl_live_host(
-                        sub,
-                        scope_root=domain,
-                        seed_urls=existing_seeds,
-                        max_depth=crawl_depth,
-                        max_pages=crawl_max_pages,
-                        threads=min(10, max(2, args.threads)),
-                        timeout=min(float(args.timeout), 10.0),
-                        logger=logger,
-                    )
-                    if crawl_res.items:
+                if aggregator is not None
+                else []
+            )
+            try:
+                crawl_res = crawl_live_host(
+                    sub,
+                    scope_root=domain,
+                    seed_urls=existing_seeds,
+                    max_depth=crawl_depth,
+                    max_pages=crawl_max_pages,
+                    threads=min(10, max(2, args.threads)),
+                    timeout=min(float(args.timeout), 10.0),
+                    logger=logger,
+                )
+                if crawl_res.items:
+                    crawled_urls_all.update(crawl_res.items)
+                    if aggregator is not None:
                         aggregator.record_source_result(crawl_res)
-                        tool_counts["live_crawler"] += len(crawl_res.items)
-                    meta = crawl_res.metadata if isinstance(crawl_res.metadata, dict) else {}
-                    for cu, ccode in (meta.get("http_statuses") or {}).items():
-                        if cu in aggregator.records:
-                            aggregator.records[cu].http_status = ccode
-                            aggregator.records[cu].probe_status = "tested"
-                    for ju, jdata in (meta.get("fetched_js_bodies") or {}).items():
-                        crawler_js_cache[ju] = jdata
-                        crawler_text_cache.setdefault(ju, jdata)
-                    for tu, tdata in (meta.get("fetched_text_bodies") or {}).items():
-                        crawler_text_cache[tu] = tdata
-                except Exception as exc:
-                    logger.debug(f"[LiveCrawler] error crawling {sub}: {exc}")
+                    tool_counts["live_crawler"] += len(crawl_res.items)
+                meta = crawl_res.metadata if isinstance(crawl_res.metadata, dict) else {}
+                for cu, ccode in (meta.get("http_statuses") or {}).items():
+                    if aggregator is not None and cu in aggregator.records:
+                        aggregator.records[cu].http_status = ccode
+                        aggregator.records[cu].probe_status = "tested"
+                for ju, jdata in (meta.get("fetched_js_bodies") or {}).items():
+                    crawler_js_cache[ju] = jdata
+                    crawler_text_cache.setdefault(ju, jdata)
+                for tu, tdata in (meta.get("fetched_text_bodies") or {}).items():
+                    crawler_text_cache[tu] = tdata
+            except Exception as exc:
+                logger.debug(f"[LiveCrawler] error crawling {sub}: {exc}")
 
+    if do_endpoints and aggregator is not None:
         in_scope_endpoints = aggregator.in_scope_urls()
         company_endpoints = aggregator.company_candidate_urls()
         excluded_endpoints = sorted(aggregator.out_of_scope)
@@ -967,16 +991,31 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
 
         endpoint_stats = aggregator.build_summary_stats(sensitive_findings)
 
-        # Scan ALL potential readable files (JS, HTML, JSON, YAML, XML, ENV, config, maps, txt) for secrets & file paths
-        if (
-            not getattr(args, "no_js_secrets", False)
-            and not getattr(args, "no_http_probe", False)
-            and not getattr(args, "offline", False)
-        ):
-            combined_prefetched = dict(crawler_text_cache)
-            combined_prefetched.update(crawler_js_cache)
+    # Scan ALL potential readable files for secrets & leaked file paths in ALL modes by default
+    if (
+        not getattr(args, "no_js_secrets", False)
+        and not getattr(args, "no_http_probe", False)
+        and not getattr(args, "offline", False)
+    ):
+        combined_prefetched = dict(crawler_text_cache)
+        combined_prefetched.update(crawler_js_cache)
+        if aggregator is not None:
+            scan_records = list(aggregator.records.values())
+        else:
+            # In subdomains-only mode, build EndpointRecords directly from crawled URLs & live hosts
+            scan_records = [
+                EndpointRecord(
+                    url=u,
+                    host=extract_host(u),
+                    sources={"live_crawler"},
+                    scope_class="in_scope" if is_in_scope(extract_host(u), domain) else "company_candidate",
+                    is_js=u.lower().split("?", 1)[0].endswith((".js", ".mjs", ".cjs")),
+                )
+                for u in sorted(crawled_urls_all | set(combined_prefetched.keys()))
+            ]
+        if scan_records or combined_prefetched:
             js_secret_findings, file_path_findings = scan_potential_files(
-                list(aggregator.records.values()),
+                scan_records,
                 max_files=int(getattr(args, "js_max_files", 150) or 150),
                 threads=args.threads,
                 timeout=min(float(args.timeout), 10.0),
@@ -995,7 +1034,9 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
             and r.resolved_ips
             and (is_in_scope(r.domain, domain) or (r.scope == ScopeType.COMPANY_ASSET and not getattr(args, "strict_scope", False)))
         }
-        all_discovered_urls = list(aggregator.all_eligible_urls()) if aggregator else []
+        all_discovered_urls = sorted(
+            set(aggregator.all_eligible_urls() if aggregator is not None else ()) | crawled_urls_all
+        )
         recon_data = run_comprehensive_recon(
             domain,
             company=company,
@@ -1004,6 +1045,7 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
             host_ips=resolved_host_ips,
             crawled_bodies=crawler_text_cache,
             crawled_urls=all_discovered_urls,
+            subdomain_names=sorted(collector.records.keys()),
             resolver=resolver,
             logger=logger,
         )
@@ -1013,15 +1055,24 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
     for rec in sorted_records:
         rec.compute_confidence()
 
-    js_rows = [
-        {
-            "url": r.url,
-            "http_status": r.http_status,
-            "sources": sorted(r.sources),
-        }
-        for r in sorted(aggregator.records.values(), key=lambda x: x.url)
-        if r.is_js
-    ] if aggregator else []
+    if aggregator:
+        js_rows = [
+            {
+                "url": r.url,
+                "http_status": r.http_status,
+                "sources": sorted(r.sources),
+            }
+            for r in sorted(aggregator.records.values(), key=lambda x: x.url)
+            if r.is_js
+        ]
+    else:
+        js_rows = [
+            {"url": u, "http_status": crawler_js_cache[u][0] if u in crawler_js_cache else None, "sources": ["live_crawler"]}
+            for u in sorted(crawled_urls_all | set(crawler_js_cache.keys()))
+            if u.lower().split("?", 1)[0].endswith((".js", ".mjs", ".cjs"))
+        ]
+
+    ext_p = recon_data.get("extended_passive") or {}
 
     company_domains_list = [
         r.to_dict() for r in sorted_records
@@ -1056,6 +1107,11 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
                 len(s.get("open_ports") or [])
                 for s in ((recon_data.get("port_scan") or {}).get("scans") or [])
             ),
+            "tls_issues": len((ext_p.get("tls_audit") or {}).get("issues") or []),
+            "http_sec_issues": len((ext_p.get("http_security") or {}).get("issues") or []),
+            "saas_detected": len((ext_p.get("saas_idp") or {}).get("saas_services") or []),
+            "cloud_buckets": len((ext_p.get("cloud_references") or {}).get("cloud_buckets") or []),
+            "dev_artifacts": len(ext_p.get("external_dev_footprint") or []),
             "available_tools": len(available_tools),
             "missing_tools": len(missing_tools),
             **({"endpoint_stats": endpoint_stats} if endpoint_stats else {}),

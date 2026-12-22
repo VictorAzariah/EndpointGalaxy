@@ -260,6 +260,117 @@ def _extract_recon_rows(recon: Dict[str, Any]) -> Dict[str, Any]:
         "port_status": pscan.get("status") or "skipped",
         "port_detail": pscan.get("detail") or "",
         "port_rows": port_rows,
+        **_extract_extended_passive_rows(recon.get("extended_passive") or {}),
+    }
+
+
+def _extract_extended_passive_rows(ext: Dict[str, Any]) -> Dict[str, Any]:
+    """Flatten extended_passive red-team checks into display-ready rows."""
+    tls = ext.get("tls_audit") or {}
+    tls_rows = [
+        (
+            c.get("host", ""),
+            c.get("tls_version") or "-",
+            "valid" if c.get("verified") else "untrusted",
+            c.get("issuer") or "-",
+            c.get("not_after") or "-",
+            f"{c.get('days_until_expiry')}d" if c.get("days_until_expiry") is not None else "-",
+            ", ".join((c.get("sans") or [])[:4]) or "-",
+        )
+        for c in (tls.get("certificates") or [])
+    ]
+    tls_issues = [
+        (i.get("severity", ""), i.get("host", ""), i.get("check", ""), i.get("detail", ""))
+        for i in (tls.get("issues") or [])
+    ]
+
+    hsec = ext.get("http_security") or {}
+    http_hosts = [
+        (
+            h.get("host", ""),
+            h.get("http_status") if h.get("http_status") is not None else "-",
+            ", ".join(h.get("wafs") or []) or "-",
+            ", ".join(h.get("technologies") or []) or "-",
+            ", ".join(h.get("missing_headers") or []) or "none",
+        )
+        for h in (hsec.get("hosts") or [])
+    ]
+    http_issues = [
+        (i.get("severity", ""), i.get("host", ""), i.get("check", ""), i.get("detail", ""))
+        for i in (hsec.get("issues") or [])
+    ]
+
+    em_ext = ext.get("email_auth_extended") or {}
+    email_ext_meta = [
+        ("MTA-STS", "present" if em_ext.get("mta_sts_present") else "missing"),
+        ("TLS-RPT", "present" if em_ext.get("tls_rpt_present") else "missing"),
+        ("BIMI", "present" if em_ext.get("bimi_present") else "missing"),
+        ("DKIM Selectors", ", ".join(s.get("selector", "") for s in (em_ext.get("dkim_selectors") or [])) or "none matched"),
+        ("SPF DNS Lookups", str(em_ext.get("spf_lookup_count", 0))),
+    ] if em_ext else []
+    email_ext_issues = [
+        (i.get("severity", ""), i.get("check", ""), i.get("detail", ""))
+        for i in (em_ext.get("issues") or [])
+    ]
+
+    saas_obj = ext.get("saas_idp") or {}
+    saas_rows = [(s.get("service", ""), s.get("evidence", "")) for s in (saas_obj.get("saas_services") or [])]
+    srv_rows = [(s.get("record", ""), s.get("target", "")) for s in (saas_obj.get("srv_records") or [])]
+    idp = saas_obj.get("idp") or {}
+    idp_rows = []
+    if idp.get("azure_tenant_id"):
+        idp_rows.append(("Azure AD / Entra Tenant ID", idp["azure_tenant_id"]))
+    if idp.get("oidc_issuer"):
+        idp_rows.append(("OIDC Issuer", idp["oidc_issuer"]))
+    if idp.get("federation_endpoint"):
+        idp_rows.append(("Federation Endpoint", idp["federation_endpoint"]))
+
+    asn_rows = [
+        (a.get("ip", ""), a.get("asn", "-"), a.get("org", "-"), a.get("prefix", "-"), a.get("country", "-"), ", ".join((a.get("hosts") or [])[:3]))
+        for a in (ext.get("asn_netblocks") or [])
+    ]
+
+    crefs = ext.get("cloud_references") or {}
+    bucket_rows = [(b.get("provider", ""), b.get("reference", ""), b.get("source", "")) for b in (crefs.get("cloud_buckets") or [])]
+    ws_rows = [(w.get("service", ""), w.get("url", ""), w.get("source", "")) for w in (crefs.get("external_workspace_links") or [])]
+
+    dev_rows = [(d.get("platform", ""), d.get("name", ""), d.get("url", ""), d.get("detail", "")) for d in (ext.get("external_dev_footprint") or [])]
+
+    wk = ext.get("well_known") or {}
+    wk_files = [(f.get("file", ""), f.get("status", ""), f.get("detail", "")) for f in (wk.get("files") or [])]
+    if wk.get("shodan_favicon_query"):
+        wk_files.append(("/favicon.ico", "hashed", wk["shodan_favicon_query"]))
+    for ma in wk.get("mobile_apps") or []:
+        wk_files.append(("Mobile App Link", "discovered", ma))
+    for rp in wk.get("sensitive_robots_paths") or []:
+        wk_files.append(("robots.txt Disallow", "interesting", rp))
+    wk_issues = [(i.get("severity", ""), i.get("check", ""), i.get("detail", "")) for i in (wk.get("issues") or [])]
+
+    piv = ext.get("osint_pivots") or {}
+    social_rows = [(s.get("platform", ""), s.get("url", ""), s.get("found_on", "")) for s in (piv.get("social_profiles") or [])]
+    hv_subs = [(h.get("subdomain", ""), h.get("keywords", "")) for h in (piv.get("high_value_subdomains") or [])]
+    dork_rows = [(d.get("engine", ""), d.get("query", "")) for d in (piv.get("osint_dorks") or [])]
+
+    return {
+        "has_extended_passive": bool(ext),
+        "tls_rows": tls_rows,
+        "tls_issues": tls_issues,
+        "http_hosts": http_hosts,
+        "http_issues": http_issues,
+        "email_ext_meta": email_ext_meta,
+        "email_ext_issues": email_ext_issues,
+        "saas_rows": saas_rows,
+        "srv_rows": srv_rows,
+        "idp_rows": idp_rows,
+        "asn_rows": asn_rows,
+        "bucket_rows": bucket_rows,
+        "ws_rows": ws_rows,
+        "dev_rows": dev_rows,
+        "wk_files": wk_files,
+        "wk_issues": wk_issues,
+        "social_rows": social_rows,
+        "hv_subs": hv_subs,
+        "dork_rows": dork_rows,
     }
 
 
@@ -617,6 +728,57 @@ def print_segmented_cli_report(
             tone_cols=(4,),
             empty_msg=f"  {r_ctx['port_detail'] or 'No open ports reported.'}",
         )
+
+        if r_ctx["has_extended_passive"]:
+            _print_cli_section("EXTENDED PASSIVE RED-TEAM ANALYSIS")
+            if r_ctx["tls_rows"] or r_ctx["tls_issues"]:
+                safe_print(COLORS.Style.BRIGHT + COLORS.Fore.CYAN + "\n  [9A] TLS Certificates & Protocol Posture")
+                _print_cli_table(["Host", "TLS", "Trust", "Issuer", "Expiry", "Days", "SANs"], r_ctx["tls_rows"], col_widths=(20, 8, 9, 18, 18, 6, 26), tone_cols=(2,))
+                if r_ctx["tls_issues"]:
+                    _print_cli_table(["Severity", "Host", "Check", "Detail"], r_ctx["tls_issues"], col_widths=(10, 20, 28, 46), tone_cols=(0,))
+            if r_ctx["http_hosts"] or r_ctx["http_issues"]:
+                safe_print(COLORS.Style.BRIGHT + COLORS.Fore.CYAN + "\n  [9B] HTTP Security Headers, WAF & Tech Stack")
+                _print_cli_table(["Host", "HTTP", "WAF / CDN", "Technologies", "Missing Headers"], r_ctx["http_hosts"], col_widths=(20, 5, 18, 28, 34), tone_cols=(1,))
+                if r_ctx["http_issues"]:
+                    _print_cli_table(["Severity", "Host", "Check", "Detail"], r_ctx["http_issues"], col_widths=(10, 20, 28, 46), tone_cols=(0,))
+            if r_ctx["email_ext_meta"]:
+                safe_print(COLORS.Style.BRIGHT + COLORS.Fore.CYAN + "\n  [9C] Extended Email Auth (MTA-STS, TLS-RPT, BIMI, DKIM, SPF Depth)")
+                _print_cli_table(["Control", "Result"], r_ctx["email_ext_meta"], col_widths=(22, 80), tone_cols=(1,))
+                if r_ctx["email_ext_issues"]:
+                    _print_cli_table(["Severity", "Check", "Detail"], r_ctx["email_ext_issues"], col_widths=(10, 30, 62), tone_cols=(0,))
+            if r_ctx["saas_rows"] or r_ctx["idp_rows"] or r_ctx["srv_rows"]:
+                safe_print(COLORS.Style.BRIGHT + COLORS.Fore.CYAN + "\n  [9D] SaaS, IdP / Entra ID Tenant & SRV Fingerprinting")
+                if r_ctx["idp_rows"]:
+                    _print_cli_table(["IdP Field", "Value"], r_ctx["idp_rows"], col_widths=(26, 76))
+                if r_ctx["saas_rows"]:
+                    _print_cli_table(["SaaS / Provider", "Evidence"], r_ctx["saas_rows"], col_widths=(32, 70))
+                if r_ctx["srv_rows"]:
+                    _print_cli_table(["SRV Record", "Target"], r_ctx["srv_rows"], col_widths=(34, 68))
+            if r_ctx["asn_rows"]:
+                safe_print(COLORS.Style.BRIGHT + COLORS.Fore.CYAN + "\n  [9E] BGP / ASN & Netblock Summary")
+                _print_cli_table(["IP", "ASN", "Organization", "Prefix", "CC", "Hosts"], r_ctx["asn_rows"], col_widths=(16, 10, 26, 18, 4, 28))
+            if r_ctx["bucket_rows"] or r_ctx["ws_rows"]:
+                safe_print(COLORS.Style.BRIGHT + COLORS.Fore.CYAN + "\n  [9F] Passive Cloud Storage & External Workspace References")
+                if r_ctx["bucket_rows"]:
+                    _print_cli_table(["Provider", "Bucket / Reference", "Source"], r_ctx["bucket_rows"], col_widths=(18, 42, 42))
+                if r_ctx["ws_rows"]:
+                    _print_cli_table(["Service", "External URL", "Source"], r_ctx["ws_rows"], col_widths=(18, 46, 38))
+            if r_ctx["dev_rows"]:
+                safe_print(COLORS.Style.BRIGHT + COLORS.Fore.CYAN + "\n  [9G] External Package Registries, Containers & Code Platforms")
+                _print_cli_table(["Platform", "Artifact", "URL", "Detail"], r_ctx["dev_rows"], col_widths=(14, 24, 42, 22))
+            if r_ctx["wk_files"] or r_ctx["wk_issues"]:
+                safe_print(COLORS.Style.BRIGHT + COLORS.Fore.CYAN + "\n  [9H] Well-Known Files, Mobile App Links & Favicon Hash")
+                _print_cli_table(["File / Item", "Status", "Detail"], r_ctx["wk_files"], col_widths=(28, 12, 62), tone_cols=(1,))
+                if r_ctx["wk_issues"]:
+                    _print_cli_table(["Severity", "Check", "Detail"], r_ctx["wk_issues"], col_widths=(10, 30, 62), tone_cols=(0,))
+            if r_ctx["social_rows"] or r_ctx["hv_subs"] or r_ctx["dork_rows"]:
+                safe_print(COLORS.Style.BRIGHT + COLORS.Fore.CYAN + "\n  [9I] Social Profiles, High-Value Subdomains & OSINT Dork Pivots")
+                if r_ctx["social_rows"]:
+                    _print_cli_table(["Platform", "Profile URL", "Found On"], r_ctx["social_rows"], col_widths=(16, 48, 38))
+                if r_ctx["hv_subs"]:
+                    _print_cli_table(["High-Value Subdomain", "Keywords"], r_ctx["hv_subs"], col_widths=(48, 54))
+                if r_ctx["dork_rows"]:
+                    _print_cli_table(["Engine", "Ready-to-Use Pivot Query"], r_ctx["dork_rows"], col_widths=(22, 80))
 
     if report_data.get("mode") in ("endpoints", "both"):
         _print_cli_section("ENDPOINT DISCOVERY & BREAKDOWN")
@@ -990,6 +1152,24 @@ def render_html_report(report_data: Dict[str, Any]) -> str:
     gh_secret_table = _html_table(["Tool", "Repository", "Secret Type", "Status", "Masked Value", "File", "URL"], r_ctx["gh_secrets"], badge_cols=(0, 3), mono_cols=(1, 4, 5, 6), empty_msg="No GitHub repository secrets found.")
     mgmt_table = _html_table(["Name", "Role / Title", "Organization", "Source URL"], r_ctx["mgmt_rows"], mono_cols=(3,), empty_msg="No public senior management info matched.")
     nmap_table = _html_table(["IP", "Associated Host(s)", "Scan Mode", "Port", "State", "Service", "Version", "NSE Script Output"], r_ctx["port_rows"], badge_cols=(4,), mono_cols=(0, 1, 3, 6, 7), empty_msg=f"Nmap status: {r_ctx['port_status']} ({r_ctx['port_detail'] or 'no open ports'})")
+    tls_table = _html_table(["Host", "TLS Version", "Trust", "Issuer", "Expiry", "Days", "SANs"], r_ctx["tls_rows"], badge_cols=(2,), mono_cols=(0, 6), empty_msg="No TLS handshakes recorded.")
+    tls_issue_table = _html_table(["Severity", "Host", "Issue", "Detail"], r_ctx["tls_issues"], badge_cols=(0,), mono_cols=(1,), empty_msg="No TLS certificate/protocol issues flagged.")
+    http_host_table = _html_table(["Host", "HTTP", "WAF / CDN", "Technologies", "Missing Security Headers"], r_ctx["http_hosts"], badge_cols=(1,), mono_cols=(0,), empty_msg="No HTTP security header profiles recorded.")
+    http_issue_table = _html_table(["Severity", "Host", "Issue", "Detail"], r_ctx["http_issues"], badge_cols=(0,), mono_cols=(1,), empty_msg="No HTTP header/cookie/CORS issues flagged.")
+    em_ext_meta_table = _html_table(["Email Control", "Status / Value"], r_ctx["email_ext_meta"], badge_cols=(1,), empty_msg="Extended email auth audit not run.")
+    em_ext_issue_table = _html_table(["Severity", "Check", "Detail"], r_ctx["email_ext_issues"], badge_cols=(0,), empty_msg="No extended email auth issues flagged.")
+    idp_table = _html_table(["IdP / Federation Property", "Value"], r_ctx["idp_rows"], mono_cols=(1,), empty_msg="No Entra ID / OIDC tenant metadata discovered.")
+    saas_table = _html_table(["SaaS / Provider", "Evidence"], r_ctx["saas_rows"], empty_msg="No SaaS TXT/MX fingerprints detected.")
+    srv_table = _html_table(["SRV Record", "Target"], r_ctx["srv_rows"], mono_cols=(0, 1), empty_msg="No public SRV records detected.")
+    asn_table = _html_table(["IP", "ASN", "Organization", "CIDR Prefix", "Country", "Hosts"], r_ctx["asn_rows"], mono_cols=(0, 1, 3, 5), empty_msg="No BGP/ASN summary records.")
+    bucket_table = _html_table(["Provider", "Cloud Bucket / Storage Ref", "Source"], r_ctx["bucket_rows"], badge_cols=(0,), mono_cols=(1,), empty_msg="No cloud storage references discovered passively.")
+    ws_table = _html_table(["Service", "External Workspace URL", "Source"], r_ctx["ws_rows"], badge_cols=(0,), mono_cols=(1,), empty_msg="No external workspace links discovered.")
+    dev_table = _html_table(["Platform", "Package / Project / Image", "URL", "Detail"], r_ctx["dev_rows"], badge_cols=(0,), mono_cols=(1, 2), empty_msg="No public npm/PyPI/Docker Hub/GitLab/SwaggerHub artifacts matched.")
+    wk_table = _html_table(["Well-Known / Metadata", "Status", "Detail"], r_ctx["wk_files"], badge_cols=(1,), mono_cols=(0, 2), empty_msg="No well-known metadata files captured.")
+    wk_issue_table = _html_table(["Severity", "Check", "Detail"], r_ctx["wk_issues"], badge_cols=(0,), empty_msg="No well-known policy issues flagged.")
+    social_table = _html_table(["Platform", "Official Profile URL", "Found On"], r_ctx["social_rows"], badge_cols=(0,), mono_cols=(1,), empty_msg="No official social links extracted.")
+    hv_sub_table = _html_table(["High-Value Subdomain", "Matched Keywords"], r_ctx["hv_subs"], mono_cols=(0,), empty_msg="No high-value naming patterns flagged.")
+    dork_table = _html_table(["Engine", "Ready-to-Use OSINT Pivot Query"], r_ctx["dork_rows"], mono_cols=(1,), empty_msg="No OSINT pivots generated.")
 
     ep_stats_table = _html_table(
         ["Aggregation Metric", "Count"],
@@ -1181,6 +1361,7 @@ h3 {{ margin: 18px 0 10px; font-size: 15px; color: #cbd5e1; }}
     <a href="#sec-endpoints">Endpoints</a>
     <a href="#sec-recon">OSINT Recon</a>
     <a href="#sec-ports">Nmap &amp; Services</a>
+    <a href="#sec-passive-rt">Passive Red-Team</a>
   </nav>
 
   <section id="sec-overview" class="kpi-grid">{kpi_html}</section>
@@ -1279,6 +1460,38 @@ h3 {{ margin: 18px 0 10px; font-size: 15px; color: #cbd5e1; }}
     {shodan_censys_table}
     <h3>8.3 Nmap Port Scan (<code>-p- -sS -Pn -n --min-rate 140 --open -sVC</code>) ({len(r_ctx['port_rows'])})</h3>
     {nmap_table}
+  </section>
+
+  <section id="sec-passive-rt" class="section accent-emerald">
+    <div class="section-hdr"><h2>9. Extended Passive Red-Team Attack-Surface Analysis</h2></div>
+    <input class="filter-box" type="search" placeholder="Filter TLS, headers, SaaS, buckets, registries, pivots..." oninput="filterSection(this, 'sec-passive-rt')">
+    <h3>9.1 TLS / SSL Certificates &amp; Issues ({len(r_ctx['tls_rows'])} certs / {len(r_ctx['tls_issues'])} issues)</h3>
+    {tls_table}
+    {tls_issue_table}
+    <h3>9.2 HTTP Security Headers, WAF/CDN &amp; Tech Stack ({len(r_ctx['http_hosts'])} hosts / {len(r_ctx['http_issues'])} issues)</h3>
+    {http_host_table}
+    {http_issue_table}
+    <h3>9.3 Extended Email Authentication (MTA-STS, TLS-RPT, BIMI, DKIM, SPF Depth)</h3>
+    {em_ext_meta_table}
+    {em_ext_issue_table}
+    <h3>9.4 SaaS, IdP / Entra ID Tenant &amp; SRV Fingerprinting</h3>
+    {idp_table}
+    {saas_table}
+    {srv_table}
+    <h3>9.5 BGP / ASN &amp; Netblock Summary ({len(r_ctx['asn_rows'])})</h3>
+    {asn_table}
+    <h3>9.6 Passive Cloud Storage Buckets &amp; External Workspace Links ({len(r_ctx['bucket_rows'])} / {len(r_ctx['ws_rows'])})</h3>
+    {bucket_table}
+    {ws_table}
+    <h3>9.7 Package Registries, Docker Hub, GitLab &amp; SwaggerHub ({len(r_ctx['dev_rows'])})</h3>
+    {dev_table}
+    <h3>9.8 Well-Known Files, Mobile App Links &amp; Shodan Favicon Hash</h3>
+    {wk_table}
+    {wk_issue_table}
+    <h3>9.9 Social Profiles, High-Value Subdomains &amp; OSINT Dork Pivots</h3>
+    {social_table}
+    {hv_sub_table}
+    {dork_table}
   </section>
 
   <footer class="footer">
@@ -1580,34 +1793,6 @@ def build_docx_bytes(report_data: Dict[str, Any]) -> bytes:
         )
     )
 
-    # Segment 7 & 8: Extended Passive OSINT Recon & Active Nmap Port Scanning
-    parts.append(_docx_section_header("7. Extended Passive OSINT & Attribution Recon", "#7C3AED"))
-    parts.append(_docx_sub_header("7.1 WHOIS Lookup & Vulnerability Highlights"))
-    parts.append(_docx_table(["WHOIS Field", "Value"], r_ctx["whois_meta"], col_widths_dxa=(3800, 11560), tone_cols=(0,), mono_cols=(1,), empty_msg="WHOIS lookup not run."))
-    parts.append(_docx_table(["Severity", "WHOIS Check", "Detail"], r_ctx["whois_vulns"], col_widths_dxa=(1400, 3600, 10360), tone_cols=(0,), empty_msg="No WHOIS vulnerabilities highlighted."))
-
-    parts.append(_docx_sub_header("7.2 DNS & MX Record Audit"))
-    parts.append(_docx_table(["Type", "Records"], r_ctx["dns_rows"], col_widths_dxa=(1800, 13560), tone_cols=(0,), mono_cols=(1,), empty_msg="DNS/MX audit not run."))
-    parts.append(_docx_table(["Severity", "DNS/MX Risk", "Detail"], r_ctx["dns_vulns"], col_widths_dxa=(1400, 3600, 10360), tone_cols=(0,), empty_msg="No DNS/MX configuration issues flagged."))
-
-    parts.append(_docx_sub_header(f"7.3 Surface-Web Scraped Emails ({len(r_ctx['email_rows'])})"))
-    parts.append(_docx_table(["Email Address", "Discovered At (Source / URL)", "Context"], r_ctx["email_rows"], col_widths_dxa=(4200, 6400, 4760), mono_cols=(0, 1), empty_msg="No emails discovered."))
-
-    parts.append(_docx_sub_header(f"7.4 GitHub Recon — Repositories ({len(r_ctx['gh_repos'])}) & Secrets ({len(r_ctx['gh_secrets'])})"))
-    parts.append(_docx_table(["Repository", "Lang", "Stars", "Discovery Source", "URL"], r_ctx["gh_repos"], col_widths_dxa=(3400, 1600, 1000, 2600, 6760), mono_cols=(0, 4), empty_msg="No GitHub repos discovered."))
-    parts.append(_docx_table(["Tool", "Repository", "Secret Type", "Status", "Masked Value", "File"], [(g[0], g[1], g[2], g[3], g[4], g[5]) for g in r_ctx["gh_secrets"]], col_widths_dxa=(2000, 3000, 3200, 1500, 2860, 2800), tone_cols=(0, 3), mono_cols=(1, 4, 5), empty_msg="No secrets discovered in GitHub repositories."))
-
-    parts.append(_docx_sub_header(f"7.5 Digital Media & Senior Management Disclosures ({len(r_ctx['mgmt_rows'])})"))
-    parts.append(_docx_table(["Name", "Title", "Organization", "Source URL"], r_ctx["mgmt_rows"], col_widths_dxa=(3200, 4000, 2800, 5360), mono_cols=(3,), empty_msg="No senior management entries matched."))
-
-    parts.append(_docx_section_header("8. Reverse IP, Shodan/Censys & Nmap Port Scanning", "#2563EB"))
-    parts.append(_docx_sub_header(f"8.1 Reverse IP Enumeration ({len(r_ctx['rev_rows'])})"))
-    parts.append(_docx_table(["IP", "PTR", "Known Hosts", "Co-Hosted (Ext.)", "Ports", "CVEs"], [(r[0], r[1], r[2], r[4], r[5], r[6]) for r in r_ctx["rev_rows"]], col_widths_dxa=(2100, 2800, 3200, 2800, 2200, 2260), mono_cols=(0, 1, 2, 4, 5), empty_msg="No Reverse IP records."))
-    parts.append(_docx_sub_header(f"8.2 Shodan & Censys Services ({len(r_ctx['cloud_rows'])})"))
-    parts.append(_docx_table(["Provider", "IP", "Hosts", "Ports", "CVEs", "Banner Info"], r_ctx["cloud_rows"], col_widths_dxa=(2200, 2000, 3000, 2200, 2500, 3460), tone_cols=(0,), mono_cols=(1, 3, 4), empty_msg="No Shodan/Censys services reported."))
-    parts.append(_docx_sub_header(f"8.3 Nmap Port Scan (-p- -sS -Pn -n --min-rate 140 --open -sVC) ({len(r_ctx['port_rows'])})"))
-    parts.append(_docx_table(["IP", "Host(s)", "Scan", "Port", "State", "Service", "Version", "Scripts"], r_ctx["port_rows"], col_widths_dxa=(1900, 2600, 1500, 1200, 900, 1700, 2760, 2800), tone_cols=(4,), mono_cols=(0, 1, 3, 6, 7), empty_msg=f"Nmap status: {r_ctx['port_status']} ({r_ctx['port_detail'] or 'no open ports'})"))
-
     parts.append(_docx_sub_header(f"2.3 Company-Associated Domains ({len(company_domains)})"))
     parts.append(
         _docx_table(
@@ -1844,6 +2029,34 @@ def build_docx_bytes(report_data: Dict[str, Any]) -> bytes:
     parts.append(_docx_table(["Provider", "IP", "Hosts", "Ports", "CVEs", "Banner Info"], r_ctx["cloud_rows"], col_widths_dxa=(2200, 2000, 3000, 2200, 2500, 3460), tone_cols=(0,), mono_cols=(1, 3, 4), empty_msg="No Shodan/Censys services reported."))
     parts.append(_docx_sub_header(f"8.3 Nmap Port Scan (-p- -sS -Pn -n --min-rate 140 --open -sVC) ({len(r_ctx['port_rows'])})"))
     parts.append(_docx_table(["IP", "Host(s)", "Scan", "Port", "State", "Service", "Version", "Scripts"], r_ctx["port_rows"], col_widths_dxa=(1900, 2600, 1500, 1200, 900, 1700, 2760, 2800), tone_cols=(4,), mono_cols=(0, 1, 3, 6, 7), empty_msg=f"Nmap status: {r_ctx['port_status']} ({r_ctx['port_detail'] or 'no open ports'})"))
+
+    # Segment 9: Extended Passive Red-Team Attack-Surface Analysis
+    parts.append(_docx_section_header("9. Extended Passive Red-Team Attack-Surface Analysis", "#059669"))
+    parts.append(_docx_sub_header(f"9.1 TLS / SSL Certificates ({len(r_ctx['tls_rows'])}) & Issues ({len(r_ctx['tls_issues'])})"))
+    parts.append(_docx_table(["Host", "TLS", "Trust", "Issuer", "Expiry", "Days", "SANs"], r_ctx["tls_rows"], col_widths_dxa=(2600, 1200, 1200, 2400, 2200, 1000, 4760), tone_cols=(2,), mono_cols=(0, 6), empty_msg="No TLS handshakes recorded."))
+    parts.append(_docx_table(["Severity", "Host", "Issue", "Detail"], r_ctx["tls_issues"], col_widths_dxa=(1400, 2600, 3400, 7960), tone_cols=(0,), mono_cols=(1,), empty_msg="No TLS issues flagged."))
+    parts.append(_docx_sub_header(f"9.2 HTTP Security Headers, WAF & Tech Stack ({len(r_ctx['http_hosts'])})"))
+    parts.append(_docx_table(["Host", "HTTP", "WAF / CDN", "Technologies", "Missing Headers"], r_ctx["http_hosts"], col_widths_dxa=(2600, 900, 2400, 4200, 5260), tone_cols=(1,), mono_cols=(0,), empty_msg="No HTTP header audits recorded."))
+    parts.append(_docx_table(["Severity", "Host", "Issue", "Detail"], r_ctx["http_issues"], col_widths_dxa=(1400, 2600, 3400, 7960), tone_cols=(0,), mono_cols=(1,), empty_msg="No HTTP security header/cookie/CORS issues flagged."))
+    parts.append(_docx_sub_header("9.3 Extended Email Auth (MTA-STS, TLS-RPT, BIMI, DKIM, SPF Depth)"))
+    parts.append(_docx_table(["Control", "Result"], r_ctx["email_ext_meta"], col_widths_dxa=(3800, 11560), tone_cols=(1,), empty_msg="Extended email auth audit not run."))
+    parts.append(_docx_table(["Severity", "Check", "Detail"], r_ctx["email_ext_issues"], col_widths_dxa=(1400, 3800, 10160), tone_cols=(0,), empty_msg="No extended email auth issues flagged."))
+    parts.append(_docx_sub_header("9.4 SaaS, IdP / Entra ID Tenant & SRV Fingerprinting"))
+    parts.append(_docx_table(["IdP Field", "Value"], r_ctx["idp_rows"], col_widths_dxa=(4000, 11360), mono_cols=(1,), empty_msg="No Entra ID / OIDC metadata found."))
+    parts.append(_docx_table(["SaaS / Provider", "Evidence"], r_ctx["saas_rows"], col_widths_dxa=(4800, 10560), empty_msg="No SaaS TXT/MX fingerprints detected."))
+    parts.append(_docx_table(["SRV Record", "Target"], r_ctx["srv_rows"], col_widths_dxa=(5200, 10160), mono_cols=(0, 1), empty_msg="No SRV records found."))
+    parts.append(_docx_sub_header(f"9.5 BGP / ASN & Netblocks ({len(r_ctx['asn_rows'])})"))
+    parts.append(_docx_table(["IP", "ASN", "Organization", "Prefix", "CC", "Hosts"], r_ctx["asn_rows"], col_widths_dxa=(2000, 1400, 4200, 2400, 900, 4460), mono_cols=(0, 1, 3, 5), empty_msg="No BGP/ASN summary records."))
+    parts.append(_docx_sub_header(f"9.6 Passive Cloud Buckets ({len(r_ctx['bucket_rows'])}) & Workspace Links ({len(r_ctx['ws_rows'])})"))
+    parts.append(_docx_table(["Provider", "Reference", "Source"], r_ctx["bucket_rows"], col_widths_dxa=(2400, 6600, 6360), tone_cols=(0,), mono_cols=(1,), empty_msg="No cloud bucket references found."))
+    parts.append(_docx_table(["Service", "External URL", "Source"], r_ctx["ws_rows"], col_widths_dxa=(2400, 6800, 6160), tone_cols=(0,), mono_cols=(1,), empty_msg="No external workspace links found."))
+    parts.append(_docx_sub_header(f"9.7 External Dev Footprint ({len(r_ctx['dev_rows'])}) & Well-Known Files ({len(r_ctx['wk_files'])})"))
+    parts.append(_docx_table(["Platform", "Artifact", "URL", "Detail"], r_ctx["dev_rows"], col_widths_dxa=(1800, 3200, 6400, 3960), tone_cols=(0,), mono_cols=(1, 2), empty_msg="No external registry/GitLab/SwaggerHub artifacts found."))
+    parts.append(_docx_table(["File / Item", "Status", "Detail"], r_ctx["wk_files"], col_widths_dxa=(3800, 1600, 9960), tone_cols=(1,), mono_cols=(0, 2), empty_msg="No well-known metadata files captured."))
+    parts.append(_docx_sub_header("9.8 Social Profiles, High-Value Subdomains & OSINT Dorks"))
+    parts.append(_docx_table(["Platform", "Profile URL", "Found On"], r_ctx["social_rows"], col_widths_dxa=(2200, 7000, 6160), tone_cols=(0,), mono_cols=(1,), empty_msg="No official social links extracted."))
+    parts.append(_docx_table(["High-Value Subdomain", "Keywords"], r_ctx["hv_subs"], col_widths_dxa=(7680, 7680), mono_cols=(0,), empty_msg="No high-value naming patterns flagged."))
+    parts.append(_docx_table(["Engine", "OSINT Pivot Query"], r_ctx["dork_rows"], col_widths_dxa=(3200, 12160), mono_cols=(1,), empty_msg="No OSINT pivots generated."))
 
     body_xml = "".join(parts)
     document_xml = (
@@ -2490,6 +2703,34 @@ def build_pdf_bytes(report_data: Dict[str, Any]) -> bytes:
 
     pdf.draw_sub_heading(f"8.2 Nmap Port Scan (-p- -sS -Pn -n --min-rate 140 --open -sVC) ({len(r_ctx['port_rows'])})")
     pdf.draw_table(["IP", "Host(s)", "Scan", "Port", "State", "Service", "Version", "Scripts"], r_ctx["port_rows"], col_widths=(98.0, 132.0, 75.0, 62.0, 46.0, 86.0, 138.0, 141.0), tone_cols=(4,), mono_cols=(0, 1, 3, 6, 7), empty_msg=f"Nmap status: {r_ctx['port_status']} ({r_ctx['port_detail'] or 'no open ports'})")
+
+    # Segment 9: Extended Passive Red-Team Attack-Surface Analysis
+    pdf.draw_section_banner("9. Extended Passive Red-Team Attack-Surface Analysis", _SECTION_COLORS["emerald"][1])
+    pdf.draw_sub_heading(f"9.1 TLS / SSL Certificates ({len(r_ctx['tls_rows'])}) & Issues ({len(r_ctx['tls_issues'])})")
+    pdf.draw_table(["Host", "TLS", "Trust", "Issuer", "Expiry", "Days", "SANs"], r_ctx["tls_rows"], col_widths=(140.0, 70.0, 65.0, 140.0, 90.0, 60.0, 213.0), tone_cols=(2,), mono_cols=(0, 6), empty_msg="No TLS handshakes recorded.")
+    pdf.draw_table(["Severity", "Host", "Issue", "Detail"], r_ctx["tls_issues"], col_widths=(70.0, 110.0, 180.0, 418.0), tone_cols=(0,), mono_cols=(1,), empty_msg="No TLS issues flagged.")
+    pdf.draw_sub_heading(f"9.2 HTTP Security Headers, WAF & Tech Stack ({len(r_ctx['http_hosts'])})")
+    pdf.draw_table(["Host", "HTTP", "WAF / CDN", "Technologies", "Missing Headers"], r_ctx["http_hosts"], col_widths=(135.0, 48.0, 180.0, 180.0, 235.0), tone_cols=(1,), mono_cols=(0,), empty_msg="No HTTP header audits recorded.")
+    pdf.draw_table(["Severity", "Host", "Issue", "Detail"], r_ctx["http_issues"], col_widths=(70.0, 110.0, 190.0, 408.0), tone_cols=(0,), mono_cols=(1,), empty_msg="No HTTP security header/cookie/CORS issues flagged.")
+    pdf.draw_sub_heading("9.3 Extended Email Auth (MTA-STS, TLS-RPT, BIMI, DKIM, SPF Depth)")
+    pdf.draw_table(["Control", "Result"], r_ctx["email_ext_meta"], col_widths=(180.0, 598.0), tone_cols=(1,), empty_msg="Extended email auth audit not run.")
+    pdf.draw_table(["Severity", "Check", "Detail"], r_ctx["email_ext_issues"], col_widths=(70.0, 190.0, 518.0), tone_cols=(0,), empty_msg="No extended email auth issues flagged.")
+    pdf.draw_sub_heading("9.4 SaaS, IdP / Entra ID Tenant & SRV Fingerprinting")
+    pdf.draw_table(["IdP Field", "Value"], r_ctx["idp_rows"], col_widths=(180.0, 598.0), mono_cols=(1,), empty_msg="No Entra ID / OIDC metadata found.")
+    pdf.draw_table(["SaaS / Provider", "Evidence"], r_ctx["saas_rows"], col_widths=(240.0, 538.0), empty_msg="No SaaS TXT/MX fingerprints detected.")
+    pdf.draw_table(["SRV Record", "Target"], r_ctx["srv_rows"], col_widths=(260.0, 518.0), mono_cols=(0, 1), empty_msg="No SRV records found.")
+    pdf.draw_sub_heading(f"9.5 BGP / ASN & Netblocks ({len(r_ctx['asn_rows'])})")
+    pdf.draw_table(["IP", "ASN", "Organization", "Prefix", "CC", "Hosts"], r_ctx["asn_rows"], col_widths=(95.0, 70.0, 210.0, 115.0, 50.0, 238.0), mono_cols=(0, 1, 3, 5), empty_msg="No BGP/ASN summary records.")
+    pdf.draw_sub_heading(f"9.6 Passive Cloud Buckets ({len(r_ctx['bucket_rows'])}) & Workspace Links ({len(r_ctx['ws_rows'])})")
+    pdf.draw_table(["Provider", "Reference", "Source"], r_ctx["bucket_rows"], col_widths=(130.0, 280.0, 368.0), tone_cols=(0,), mono_cols=(1,), empty_msg="No cloud bucket references found.")
+    pdf.draw_table(["Service", "External URL", "Source"], r_ctx["ws_rows"], col_widths=(130.0, 280.0, 368.0), tone_cols=(0,), mono_cols=(1,), empty_msg="No external workspace links found.")
+    pdf.draw_sub_heading(f"9.7 External Dev Footprint ({len(r_ctx['dev_rows'])}) & Well-Known Files ({len(r_ctx['wk_files'])})")
+    pdf.draw_table(["Platform", "Artifact", "URL", "Detail"], r_ctx["dev_rows"], col_widths=(100.0, 190.0, 310.0, 178.0), tone_cols=(0,), mono_cols=(1, 2), empty_msg="No external registry/GitLab/SwaggerHub artifacts found.")
+    pdf.draw_table(["File / Item", "Status", "Detail"], r_ctx["wk_files"], col_widths=(190.0, 80.0, 508.0), tone_cols=(1,), mono_cols=(0, 2), empty_msg="No well-known metadata files captured.")
+    pdf.draw_sub_heading("9.8 Social Profiles, High-Value Subdomains & OSINT Dorks")
+    pdf.draw_table(["Platform", "Profile URL", "Found On"], r_ctx["social_rows"], col_widths=(120.0, 330.0, 328.0), tone_cols=(0,), mono_cols=(1,), empty_msg="No official social links extracted.")
+    pdf.draw_table(["High-Value Subdomain", "Keywords"], r_ctx["hv_subs"], col_widths=(360.0, 418.0), mono_cols=(0,), empty_msg="No high-value naming patterns flagged.")
+    pdf.draw_table(["Engine", "OSINT Pivot Query"], r_ctx["dork_rows"], col_widths=(150.0, 628.0), mono_cols=(1,), empty_msg="No OSINT pivots generated.")
     return pdf.to_bytes()
 
 
