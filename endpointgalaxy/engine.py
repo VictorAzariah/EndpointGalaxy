@@ -70,6 +70,7 @@ from .models import (
 )
 from .crawler import crawl_live_host
 from .dir_scan import run_dir_scan
+from .nuclei_scan import DEFAULT_EXCLUDED_TAGS as NUCLEI_DEFAULT_EXCLUDED_TAGS, run_nuclei_scan
 from .js_secrets import scan_js_secrets, scan_potential_files
 from .preflight import print_preflight_summary, run_preflight
 from .recon import run_comprehensive_recon
@@ -658,7 +659,7 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
         ("Subdomain / Passive", {"subfinder", "assetfinder", "findomain", "amass", "chaos", "github-subdomains", "gitlab-subdomains", "sublist3r", "tlsx", "cero", "uncover"}),
         ("DNS / ASN / Recon", {"dnsx", "puredns", "shuffledns", "massdns", "dnsgen", "altdns", "asnmap", "dnsrecon", "theHarvester", "whois", "dig"}),
         ("Archive / Crawling", {"gau", "urlfinder", "waybackurls", "hakrawler", "gospider", "katana"}),
-        ("Secrets / Scan / Git", {"trufflehog", "gitleaks", "gitdorker", "nmap", "pathplunderer", "dirb", "git"}),
+        ("Secrets / Scan / Git", {"trufflehog", "gitleaks", "gitdorker", "nmap", "pathplunderer", "dirb", "nuclei", "git"}),
     )
 
     if not getattr(args, "quiet", False):
@@ -1123,6 +1124,12 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
         )
 
     # Optional PathPlunderer / Dirb directory scan against alive in-scope endpoints
+    known_schemes: Dict[str, str] = {}
+    for u in list(crawled_urls_all) + (list(aggregator.records.keys()) if aggregator is not None else []):
+        hu = extract_host(u)
+        if hu and hu not in known_schemes and (u.startswith("http://") or u.startswith("https://")):
+            known_schemes[hu] = u.split("://", 1)[0]
+
     dir_scan_data: Dict[str, Any] = {}
     dir_scan_choice = str(getattr(args, "dir_scan", "") or "").strip().lower()
     if dir_scan_choice and not getattr(args, "offline", False):
@@ -1136,11 +1143,6 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
             for rec in aggregator.records.values():
                 if rec.scope_class == "in_scope" and rec.http_status is not None and 200 <= int(rec.http_status) < 400:
                     alive_pairs.append((rec.url, int(rec.http_status)))
-        known_schemes: Dict[str, str] = {}
-        for u in list(crawled_urls_all) + (list(aggregator.records.keys()) if aggregator is not None else []):
-            hu = extract_host(u)
-            if hu and hu not in known_schemes and (u.startswith("http://") or u.startswith("https://")):
-                known_schemes[hu] = u.split("://", 1)[0]
         for h, (h_code, _) in host_http_map.items():
             if h_code is not None and 200 <= int(h_code) < 400 and is_in_scope(h, domain):
                 scheme = known_schemes.get(h, "https")
@@ -1185,6 +1187,37 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
             endpoint_stats = aggregator.build_summary_stats(sensitive_findings)
             if do_endpoints and all_endpoints_path is not None:
                 all_endpoints_path = atomic_write_lines(base_out / "all_endpoints.txt", in_scope_endpoints)
+
+    # Optional Nuclei template scan against alive in-scope domains
+    nuclei_scan_data: Dict[str, Any] = {}
+    if getattr(args, "nuclei", False) and not getattr(args, "offline", False):
+        raw_nuc_t = getattr(args, "nuclei_timeout", 600)
+        logger.info("[*] Running optional Nuclei scan (--nuclei) on alive domains...", COLORS.Fore.CYAN)
+        nuclei_scan_data = run_nuclei_scan(
+            domain_hosts_rows,
+            host_http_map,
+            domain,
+            enabled=True,
+            known_schemes=known_schemes,
+            company_domains=company_assets_all,
+            strict_scope=getattr(args, "strict_scope", False),
+            severity=str(getattr(args, "nuclei_severity", "") or ""),
+            tags=str(getattr(args, "nuclei_tags", "") or ""),
+            exclude_tags=str(getattr(args, "nuclei_exclude_tags", NUCLEI_DEFAULT_EXCLUDED_TAGS)),
+            templates=str(getattr(args, "nuclei_templates", "") or ""),
+            rate_limit=int(getattr(args, "nuclei_rate_limit", 50) or 50),
+            concurrency=min(50, max(1, int(getattr(args, "threads", 10) or 10))),
+            max_targets=int(getattr(args, "nuclei_max_targets", 50) or 50),
+            timeout=0 if raw_nuc_t is None else int(raw_nuc_t),
+            allow_external_tools=not getattr(args, "no_external_tools", False),
+            logger=logger,
+        )
+        ns_status = nuclei_scan_data.get("status", "")
+        ns_detail = nuclei_scan_data.get("detail", "")
+        if ns_status == "completed":
+            logger.info(f"[+] [nuclei] {ns_detail}", COLORS.Fore.GREEN)
+        else:
+            logger.warn(f"[!] [nuclei] {ns_status}: {ns_detail}")
 
     # Ensure confidences are finalized across all collected domain records
     sorted_records = sorted(collector.records.values(), key=lambda x: x.domain)
@@ -1249,6 +1282,7 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
             "cloud_buckets": len((ext_p.get("cloud_references") or {}).get("cloud_buckets") or []),
             "dev_artifacts": len(ext_p.get("external_dev_footprint") or []),
             "dir_scan_findings": len(dir_scan_data.get("findings") or []),
+            "nuclei_findings": len(nuclei_scan_data.get("findings") or []),
             "available_tools": len(available_tools),
             "missing_tools": len(missing_tools),
             **({"endpoint_stats": endpoint_stats} if endpoint_stats else {}),
@@ -1265,6 +1299,7 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
         "takeover_findings": [f.to_dict() for f in takeover_findings],
         "recon": recon_data,
         "dir_scan": dir_scan_data,
+        "nuclei_scan": nuclei_scan_data,
         "subdomains": {
             ValidationCategory.VALID_RESOLVED: [r.to_dict() for r in sorted_records if r.category == ValidationCategory.VALID_RESOLVED],
             ValidationCategory.VALID_UNRESOLVED: [r.to_dict() for r in sorted_records if r.category == ValidationCategory.VALID_UNRESOLVED],

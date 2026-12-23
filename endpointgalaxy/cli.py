@@ -98,6 +98,7 @@ def build_parser(prog: Optional[str] = None) -> argparse.ArgumentParser:
   {prog_name} example.com --mode both --company "Acme Corp"
   {prog_name} example.com --mode subdomains --no-bruteforce --json
   {prog_name} example.com --wordlist wordlists.txt --dnsx-verify --alive
+  {prog_name} example.com --mode both --nuclei --nuclei-severity critical,high,medium
   {prog_name} --doctor
   {prog_name} --check-tools
   {prog_name} --preflight
@@ -210,6 +211,14 @@ Environment variables:
     g_http.add_argument("--dir-wordlist", default="", metavar="PATH", help="Custom wordlist for --dir-scan (pathplunderer -w / dirb wordlist)")
     g_http.add_argument("--dir-max-targets", type=int, default=10, metavar="N", help="Max alive endpoints scanned by --dir-scan (default: 10)")
     g_http.add_argument("--dir-timeout", type=int, default=180, metavar="SECS", help="Per-target timeout in seconds for --dir-scan (default: 180)")
+    g_http.add_argument("--nuclei", action="store_true", help="Optional Nuclei template scan on alive in-scope domains")
+    g_http.add_argument("--nuclei-severity", default="", metavar="LIST", help="Comma-separated Nuclei severities (e.g. critical,high,medium)")
+    g_http.add_argument("--nuclei-tags", default="", metavar="LIST", help="Comma-separated Nuclei template tags to include")
+    g_http.add_argument("--nuclei-exclude-tags", default="dos,fuzz,intrusive", metavar="LIST", help="Comma-separated Nuclei tags to exclude (default: dos,fuzz,intrusive)")
+    g_http.add_argument("--nuclei-templates", default="", metavar="PATH", help="Custom Nuclei template file or directory (-t)")
+    g_http.add_argument("--nuclei-rate-limit", type=int, default=50, metavar="N", help="Max Nuclei requests per second (default: 50)")
+    g_http.add_argument("--nuclei-max-targets", type=int, default=50, metavar="N", help="Max alive domains scanned by --nuclei (default: 50)")
+    g_http.add_argument("--nuclei-timeout", type=int, default=600, metavar="SECS", help="Nuclei scan timeout in seconds (default: 600; 0 = no timeout)")
 
     # 8. API Configuration
     g_api = parser.add_argument_group("8. API Configuration")
@@ -358,6 +367,19 @@ def _validate_numeric_args(parser: argparse.ArgumentParser, args: argparse.Names
         parser.error("--dir-max-targets must be >= 1")
     if getattr(args, "dir_timeout", 180) < 10:
         parser.error("--dir-timeout must be >= 10")
+    if getattr(args, "nuclei_rate_limit", 50) < 1:
+        parser.error("--nuclei-rate-limit must be >= 1")
+    if getattr(args, "nuclei_max_targets", 50) < 1:
+        parser.error("--nuclei-max-targets must be >= 1")
+    nuc_t = getattr(args, "nuclei_timeout", 600)
+    if nuc_t < 0 or (0 < nuc_t < 10):
+        parser.error("--nuclei-timeout must be 0 (no timeout) or >= 10")
+    nuc_sev = str(getattr(args, "nuclei_severity", "") or "").strip()
+    if nuc_sev:
+        valid_sevs = {"critical", "high", "medium", "low", "info", "unknown"}
+        bad_sevs = [s.strip() for s in nuc_sev.split(",") if s.strip() and s.strip().lower() not in valid_sevs]
+        if bad_sevs:
+            parser.error(f"--nuclei-severity contains invalid value(s): {', '.join(bad_sevs)}")
 
 
 def _check_runtime_scan_dependencies() -> List[str]:

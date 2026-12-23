@@ -68,6 +68,7 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
     ToolSpec("gitdorker", ("gitdorker", "gitdocker", "GitDorker.py"), ("-h",), ("-h",), ("-q",), "obheda12/GitDorker", description="GitHub dork reconnaissance tool"),
     ToolSpec("pathplunderer", ("pathplunderer", "PathPlunderer"), ("--version",), ("-m", "dir", "-h"), ("-u", "-w"), description="Directory discovery scanner (optional --dir-scan)"),
     ToolSpec("dirb", ("dirb",), ("-h",), ("-h",), ("dirb",), description="HTTP directory scanner (optional --dir-scan)"),
+    ToolSpec("nuclei", ("nuclei",), ("-version",), ("-h",), ("-l", "-jsonl"), "projectdiscovery/nuclei", "github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest", description="Template-based vulnerability scanner (optional --nuclei)"),
     ToolSpec("whois", ("whois",), ("--version",), ("--help",), ("whois",), description="WHOIS lookup utility (built-in RDAP/port-43 always available)"),
     ToolSpec("dig", ("dig",), ("-v",), ("-h",), ("dig",), description="DNS lookup / AXFR utility"),
     ToolSpec("git", ("git",), ("--version",), ("--help",), ("clone",), description="Git version control"),

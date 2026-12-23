@@ -4,6 +4,16 @@ All notable changes to EndpointGalaxy (`endpointgalaxy`) are documented in this 
 
 The format follows [Semantic Versioning](https://semver.org/).
 
+## [4.13.0] - 2026-12-23
+
+### Added
+- **Optional Nuclei Scan on Alive Domains (`endpointgalaxy/nuclei_scan.py`, `cli.py`, `engine.py`, `reporting.py`, `tool_health.py`, `doctor.py`)**:
+  - Added opt-in `--nuclei` integration (disabled by default) that runs an installed `nuclei` binary against alive, in-scope HTTP/HTTPS domains (`100 <= status < 600`, excluding timeouts/TLS/connect errors and respecting `--strict-scope` / verified company domains).
+  - Added `--nuclei-severity`, `--nuclei-tags`, `--nuclei-exclude-tags` (default: `dos,fuzz,intrusive`), `--nuclei-templates`, `--nuclei-rate-limit` (default: `50`), `--nuclei-max-targets` (default: `50`), and `--nuclei-timeout` (default: `600`; `0` = no timeout).
+  - Runs safely via `shell=False` argument lists with `-jsonl`, `-silent`, `-nc`, `-duc`, and `-ni`; omits `curl-command` and masks `extracted-results` values before reporting.
+  - Registered `nuclei` in `TOOL_SPECS`, `doctor.py`, and startup missing-tool warnings.
+  - Added Section **11. Optional Nuclei Scan** across CLI, HTML, DOCX, PDF, and JSON reports and promoted findings into Section **0. Potentially Vulnerable or Interesting** (keeping `all_endpoints.txt` as the sole `.txt` artifact in endpoint/both modes and zero `.txt` files in subdomains mode).
+
 ## [4.12.0] - 2026-12-23
 
 ### Fixed

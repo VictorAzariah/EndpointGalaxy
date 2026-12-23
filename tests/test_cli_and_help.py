@@ -122,6 +122,14 @@ def test_all_cli_options_parse_correctly():
         "--dir-wordlist", "dir_wl.txt",
         "--dir-max-targets", "5",
         "--dir-timeout", "90",
+        "--nuclei",
+        "--nuclei-severity", "critical,high,medium",
+        "--nuclei-tags", "cve,exposure",
+        "--nuclei-exclude-tags", "dos,fuzz",
+        "--nuclei-templates", "templates/",
+        "--nuclei-rate-limit", "30",
+        "--nuclei-max-targets", "25",
+        "--nuclei-timeout", "0",
         "--otx-key", "k1",
         "--urlscan-key", "k2",
         "--shodan-key", "k3",
@@ -175,6 +183,14 @@ def test_all_cli_options_parse_correctly():
     assert args.dir_wordlist == "dir_wl.txt"
     assert args.dir_max_targets == 5
     assert args.dir_timeout == 90
+    assert args.nuclei is True
+    assert args.nuclei_severity == "critical,high,medium"
+    assert args.nuclei_tags == "cve,exposure"
+    assert args.nuclei_exclude_tags == "dos,fuzz"
+    assert args.nuclei_templates == "templates/"
+    assert args.nuclei_rate_limit == 30
+    assert args.nuclei_max_targets == 25
+    assert args.nuclei_timeout == 0
     assert args.no_recon is True
     assert args.no_whois is True
     assert args.no_dns_audit is True
@@ -222,6 +238,11 @@ def test_all_cli_options_parse_correctly():
     ["example.com", "--dir-max-targets", "0"],
     ["example.com", "--dir-timeout", "5"],
     ["example.com", "--dir-scan", "invalid_tool"],
+    ["example.com", "--nuclei-rate-limit", "0"],
+    ["example.com", "--nuclei-max-targets", "0"],
+    ["example.com", "--nuclei-timeout", "5"],
+    ["example.com", "--nuclei-timeout", "-1"],
+    ["example.com", "--nuclei-severity", "bogus"],
 ])
 def test_invalid_cli_arguments_fail_cleanly(bad_argv):
     with pytest.raises(SystemExit) as exc:

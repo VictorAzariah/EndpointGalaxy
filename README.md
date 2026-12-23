@@ -14,7 +14,7 @@
 [![Python](https://img.shields.io/badge/Python-3.9%2B-blue?style=flat-square&logo=python)](https://python.org)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-purple?style=flat-square)](https://github.com/VictorAzariah/EndpointGalaxy)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-4.12.0-orange?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-4.13.0-orange?style=flat-square)](CHANGELOG.md)
 
 </div>
 
@@ -70,6 +70,7 @@ It combines **15+ passive intelligence sources**, organization-name discovery, m
 - **Curated 1,441-word active DNS brute-force wordlist**: enabled by default in `--mode both` and `--company` modes
 - **API credential preflight & tool health**: `--preflight` safely validates configured keys before scanning; `--check-tools` audits 35 external binaries plus Common Crawl and Wayback APIs; scan startup flags missing external tools with grouped `[WARNING]` banners and warning badges in reports
 - **Optional directory scanning (`--dir-scan {auto,pathplunderer,dirb}`)**: opt-in directory discovery on alive in-scope (`2xx`/`3xx`) endpoints (disabled by default; no 403/WAF bypass flags; masks any secrets reported by PathPlunderer JSONL; supports `--dir-wordlist`, `--dir-max-targets`, and `--dir-timeout`)
+- **Optional Nuclei scan (`--nuclei`)**: opt-in template-based vulnerability scanning against alive in-scope domains (disabled by default; excludes `dos,fuzz,intrusive` tags and disables Interactsh via `-ni` by default; strictly masks any `extracted-results`, omits `curl-command`, and renders findings in Section 0 + Section 11 of CLI/HTML/DOCX/PDF/JSON reports)
 
 ---
 
@@ -271,6 +272,14 @@ endpointgalaxy example.com --company "Acme Corp" \
 | `--dir-wordlist PATH` | Custom wordlist for `--dir-scan` (`pathplunderer -w` / `dirb` wordlist) |
 | `--dir-max-targets N` | Max alive endpoints scanned by `--dir-scan` (default: `10`) |
 | `--dir-timeout SECS` | Per-target timeout in seconds for `--dir-scan` (default: `180`) |
+| `--nuclei` | Optional Nuclei template scan on alive in-scope domains |
+| `--nuclei-severity LIST` | Comma-separated Nuclei severities (e.g. `critical,high,medium`) |
+| `--nuclei-tags LIST` | Comma-separated Nuclei template tags to include |
+| `--nuclei-exclude-tags LIST` | Comma-separated Nuclei tags to exclude (default: `dos,fuzz,intrusive`) |
+| `--nuclei-templates PATH` | Custom Nuclei template file or directory (`-t`) |
+| `--nuclei-rate-limit N` | Max Nuclei requests per second (default: `50`) |
+| `--nuclei-max-targets N` | Max alive domains scanned by `--nuclei` (default: `50`) |
+| `--nuclei-timeout SECS` | Nuclei scan timeout in seconds (default: `600`; `0` = no timeout) |
 
 ### 8. API Configuration
 | Option | Environment Variable | Service |

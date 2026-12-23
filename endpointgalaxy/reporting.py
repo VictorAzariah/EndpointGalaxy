@@ -64,7 +64,7 @@ def _tone_for_value(value: Any) -> str:
         return "info"
     if any(k in txt for k in ("valid", "resolved", "good", "working", "tested", "available", "completed", "open", "signed")):
         return "good"
-    if any(k in txt for k in ("wildcard", "company", "cloud", "bucket", "workspace", "dir-scan", "leaked", "external dev", "robots")):
+    if any(k in txt for k in ("wildcard", "company", "cloud", "bucket", "workspace", "dir-scan", "nuclei", "leaked", "external dev", "robots")):
         return "purple"
     if any(k in txt for k in ("low", "info", "javascript", "in_scope", "open port", "high-value", "js asset", "favicon")):
         return "info"
@@ -195,6 +195,21 @@ def build_juicy_highlights(report_data: Dict[str, Any]) -> List[Dict[str, str]]:
     dir_scan = ctx["dir_scan"]
     for ds_sec in dir_scan.get("secrets_masked") or []:
         _add("High", "Dir-Scan Secret", ds_sec.get("url", ""), f"{ds_sec.get('type', 'Secret')} ({ds_sec.get('masked_value') or '***'})", "Seg 10 · Dir Scan")
+
+    # 4b. Optional Nuclei template findings (already sorted by severity; extracted values masked)
+    nuclei_scan = ctx["nuclei_scan"]
+    for nf in nuclei_scan.get("findings") or []:
+        n_prio = _norm_priority(nf.get("severity"), default="Info")
+        cves = nf.get("cve_ids") or []
+        cve_s = f" [{', '.join(cves[:3])}]" if cves else ""
+        matcher_s = f" ({nf.get('matcher_name')})" if nf.get("matcher_name") else ""
+        _add(
+            n_prio,
+            "Nuclei Finding",
+            nf.get("matched_at") or nf.get("host") or "",
+            f"[{nf.get('template_id', 'unknown')}] {nf.get('name', '')}{matcher_s}{cve_s}",
+            "Seg 11 · Nuclei",
+        )
 
     # 5. Passive CVEs from Reverse IP / Shodan / Censys
     for rev in recon.get("reverse_ip") or []:
@@ -348,6 +363,7 @@ def _unpack_report(report_data: Dict[str, Any]) -> Dict[str, Any]:
         "tool_counts": endpoints.get("tool_counts") or {},
         "src_errors": endpoints.get("source_errors") or {},
         "dir_scan": report_data.get("dir_scan") or {},
+        "nuclei_scan": report_data.get("nuclei_scan") or {},
     }
 
 
@@ -682,6 +698,9 @@ def print_segmented_cli_report(
     ds_findings = dir_scan.get("findings") or []
     ds_secrets = dir_scan.get("secrets_masked") or []
     ds_errors = dir_scan.get("errors") or []
+    nuclei_scan = ctx["nuclei_scan"]
+    nuc_findings = nuclei_scan.get("findings") or []
+    nuc_errors = nuclei_scan.get("errors") or []
     highlights = report_data.get("potentially_vulnerable_or_interesting")
     if highlights is None:
         highlights = build_juicy_highlights(report_data)
@@ -714,6 +733,8 @@ def print_segmented_cli_report(
     ]
     if dir_scan.get("enabled") or ds_findings:
         kv_rows.append(("Directory Scan Findings", len(ds_findings)))
+    if nuclei_scan.get("enabled") or nuc_findings:
+        kv_rows.append(("Nuclei Findings", len(nuc_findings)))
     _print_cli_table(["Metric", "Count"], kv_rows, col_widths=(36, 12), empty_msg="")
 
     max_hl = len(highlights) if verbose else min(len(highlights), 60)
@@ -1134,6 +1155,40 @@ def print_segmented_cli_report(
             for err_msg in ds_errors:
                 safe_print(f"    - {err_msg}")
 
+    if nuclei_scan.get("enabled") or nuc_findings:
+        _print_cli_section("NUCLEI SCAN (ALIVE DOMAINS)", f"status={nuclei_scan.get('status', '-')}, findings={len(nuc_findings)}")
+        _print_cli_table(
+            ["Nuclei Scan Field", "Value"],
+            [
+                ("Status", nuclei_scan.get("status") or "-"),
+                ("Targets Scanned", len(nuclei_scan.get("targets_scanned") or [])),
+                ("Findings", len(nuc_findings)),
+                ("Detail", nuclei_scan.get("detail") or "-"),
+            ],
+            col_widths=(26, 76),
+            tone_cols=(1,),
+        )
+        _print_cli_table(
+            ["Severity", "Template ID", "Name", "CVE", "Matched At"],
+            [
+                (
+                    str(nf.get("severity") or "unknown").upper(),
+                    nf.get("template_id", ""),
+                    nf.get("name", ""),
+                    ", ".join((nf.get("cve_ids") or [])[:2]) or "-",
+                    nf.get("matched_at") or nf.get("host") or "",
+                )
+                for nf in nuc_findings[:100]
+            ],
+            col_widths=(10, 22, 26, 16, 30),
+            tone_cols=(0,),
+            empty_msg="  No Nuclei findings reported.",
+        )
+        if nuc_errors:
+            safe_print(COLORS.Style.BRIGHT + COLORS.Fore.YELLOW + f"\n  [11B] Nuclei Warnings ({len(nuc_errors)})")
+            for err_msg in nuc_errors:
+                safe_print(f"    - {err_msg}")
+
     if saved_paths:
         _print_cli_section("SAVED OUTPUT ARTIFACTS")
         _print_cli_table(
@@ -1222,6 +1277,9 @@ def render_html_report(report_data: Dict[str, Any]) -> str:
     ds_findings = dir_scan.get("findings") or []
     ds_secrets = dir_scan.get("secrets_masked") or []
     ds_errors = dir_scan.get("errors") or []
+    nuclei_scan = ctx["nuclei_scan"]
+    nuc_findings = nuclei_scan.get("findings") or []
+    nuc_errors = nuclei_scan.get("errors") or []
     highlights = report_data.get("potentially_vulnerable_or_interesting")
     if highlights is None:
         highlights = build_juicy_highlights(report_data)
@@ -1601,6 +1659,62 @@ def render_html_report(report_data: Dict[str, Any]) -> str:
     {ds_err_tbl}
   </section>"""
 
+    nuc_nav_link = ""
+    nuc_section_html = ""
+    if nuclei_scan.get("enabled") or nuc_findings:
+        nuc_sc = nuclei_scan.get("severity_counts") or {}
+        nuc_sev_strip = (
+            '<div class="sev-strip">'
+            f'<span class="badge badge-danger">Critical: {nuc_sc.get("critical", 0)}</span>'
+            f'<span class="badge badge-danger">High: {nuc_sc.get("high", 0)}</span>'
+            f'<span class="badge badge-warn">Medium: {nuc_sc.get("medium", 0)}</span>'
+            f'<span class="badge badge-info">Low: {nuc_sc.get("low", 0)}</span>'
+            f'<span class="badge badge-muted">Info: {nuc_sc.get("info", 0)}</span>'
+            "</div>"
+        )
+        nuc_meta_tbl = _html_table(
+            ["Nuclei Scan Field", "Value"],
+            [
+                ("Status", nuclei_scan.get("status") or "-"),
+                ("Targets Scanned", len(nuclei_scan.get("targets_scanned") or [])),
+                ("Findings", len(nuc_findings)),
+                ("Detail", nuclei_scan.get("detail") or "-"),
+            ],
+            badge_cols=(1,),
+        )
+        nuc_findings_tbl = _html_table(
+            ["Severity", "Template ID", "Name", "CVE / CWE", "Matched At", "Extracted (Masked)"],
+            [
+                (
+                    str(nf.get("severity") or "unknown").upper(),
+                    nf.get("template_id", ""),
+                    nf.get("name", ""),
+                    ", ".join((nf.get("cve_ids") or [])[:2] + (nf.get("cwe_ids") or [])[:1]) or "-",
+                    nf.get("matched_at") or nf.get("host") or "",
+                    ", ".join(nf.get("extracted_masked") or []) or "-",
+                )
+                for nf in nuc_findings
+            ],
+            badge_cols=(0,),
+            mono_cols=(1, 4, 5),
+            empty_msg="No Nuclei findings reported.",
+        )
+        nuc_err_tbl = (
+            "<h3>11.2 Warnings / Errors</h3>" + _html_table(["Error"], [(e,) for e in nuc_errors])
+            if nuc_errors else ""
+        )
+        nuc_nav_link = '<a href="#sec-nuclei">Nuclei</a>'
+        nuc_section_html = f"""
+  <section id="sec-nuclei" class="section accent-rose">
+    <div class="section-hdr"><h2>11. Optional Nuclei Scan ({len(nuc_findings)})</h2></div>
+    {nuc_sev_strip}
+    <input class="filter-box" type="search" placeholder="Filter Nuclei findings (template, CVE, severity, host)..." oninput="filterSection(this, 'sec-nuclei')">
+    {nuc_meta_tbl}
+    <h3>11.1 Template Findings ({len(nuc_findings)})</h3>
+    {nuc_findings_tbl}
+    {nuc_err_tbl}
+  </section>"""
+
     sev_c = _highlight_severity_counts(highlights)
     sev_strip_html = (
         '<div class="sev-strip">'
@@ -1754,6 +1868,7 @@ h3 {{ margin: 18px 0 10px; font-size: 15px; color: #cbd5e1; }}
     <a href="#sec-ports">Nmap &amp; Services</a>
     <a href="#sec-passive-rt">Passive Red-Team</a>
     {ds_nav_link}
+    {nuc_nav_link}
   </nav>
 
   <section id="sec-overview" class="kpi-grid">{kpi_html}</section>
@@ -1893,6 +2008,7 @@ h3 {{ margin: 18px 0 10px; font-size: 15px; color: #cbd5e1; }}
     {dork_table}
   </section>
   {ds_section_html}
+  {nuc_section_html}
 
   <footer class="footer">
     Generated by EndpointGalaxy v{html.escape(__version__)} &mdash; In-scope endpoints also exported to <code>all_endpoints.txt</code>.
@@ -2067,6 +2183,9 @@ def build_docx_bytes(report_data: Dict[str, Any]) -> bytes:
     ds_findings = dir_scan.get("findings") or []
     ds_secrets = dir_scan.get("secrets_masked") or []
     ds_errors = dir_scan.get("errors") or []
+    nuclei_scan = ctx["nuclei_scan"]
+    nuc_findings = nuclei_scan.get("findings") or []
+    nuc_errors = nuclei_scan.get("errors") or []
     highlights = report_data.get("potentially_vulnerable_or_interesting")
     if highlights is None:
         highlights = build_juicy_highlights(report_data)
@@ -2547,6 +2666,42 @@ def build_docx_bytes(report_data: Dict[str, Any]) -> bytes:
             parts.append(_docx_sub_header("10.3 Warnings / Errors"))
             parts.append(_docx_table(["Error"], [(e,) for e in ds_errors], col_widths_dxa=(15360,)))
 
+    if nuclei_scan.get("enabled") or nuc_findings:
+        parts.append(_docx_section_header(f"11. Optional Nuclei Scan ({len(nuc_findings)})", "#EF4444"))
+        parts.append(_docx_table(
+            ["Nuclei Scan Field", "Value"],
+            [
+                ("Status", nuclei_scan.get("status") or "-"),
+                ("Targets Scanned", len(nuclei_scan.get("targets_scanned") or [])),
+                ("Findings", len(nuc_findings)),
+                ("Detail", nuclei_scan.get("detail") or "-"),
+            ],
+            col_widths_dxa=(4200, 11160),
+            tone_cols=(1,),
+        ))
+        parts.append(_docx_sub_header(f"11.1 Template Findings ({len(nuc_findings)})"))
+        parts.append(_docx_table(
+            ["Severity", "Template ID", "Name", "CVE / CWE", "Matched At", "Extracted (Masked)"],
+            [
+                (
+                    str(nf.get("severity") or "unknown").upper(),
+                    nf.get("template_id", ""),
+                    nf.get("name", ""),
+                    ", ".join((nf.get("cve_ids") or [])[:2] + (nf.get("cwe_ids") or [])[:1]) or "-",
+                    nf.get("matched_at") or nf.get("host") or "",
+                    ", ".join(nf.get("extracted_masked") or []) or "-",
+                )
+                for nf in nuc_findings
+            ],
+            col_widths_dxa=(1300, 2600, 3000, 2100, 4160, 2200),
+            tone_cols=(0,),
+            mono_cols=(1, 4, 5),
+            empty_msg="No Nuclei findings reported.",
+        ))
+        if nuc_errors:
+            parts.append(_docx_sub_header("11.2 Warnings / Errors"))
+            parts.append(_docx_table(["Error"], [(e,) for e in nuc_errors], col_widths_dxa=(15360,)))
+
     body_xml = "".join(parts)
     document_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -2892,6 +3047,9 @@ def build_pdf_bytes(report_data: Dict[str, Any]) -> bytes:
     ds_findings = dir_scan.get("findings") or []
     ds_secrets = dir_scan.get("secrets_masked") or []
     ds_errors = dir_scan.get("errors") or []
+    nuclei_scan = ctx["nuclei_scan"]
+    nuc_findings = nuclei_scan.get("findings") or []
+    nuc_errors = nuclei_scan.get("errors") or []
     highlights = report_data.get("potentially_vulnerable_or_interesting")
     if highlights is None:
         highlights = build_juicy_highlights(report_data)
@@ -3298,6 +3456,42 @@ def build_pdf_bytes(report_data: Dict[str, Any]) -> bytes:
         if ds_errors:
             pdf.draw_sub_heading("10.3 Warnings / Errors")
             pdf.draw_table(["Error"], [(e,) for e in ds_errors], col_widths=(778.0,))
+
+    if nuclei_scan.get("enabled") or nuc_findings:
+        pdf.draw_section_banner(f"11. Optional Nuclei Scan ({len(nuc_findings)})", _SECTION_COLORS["rose"][1])
+        pdf.draw_table(
+            ["Nuclei Scan Field", "Value"],
+            [
+                ("Status", nuclei_scan.get("status") or "-"),
+                ("Targets Scanned", len(nuclei_scan.get("targets_scanned") or [])),
+                ("Findings", len(nuc_findings)),
+                ("Detail", nuclei_scan.get("detail") or "-"),
+            ],
+            col_widths=(200.0, 578.0),
+            tone_cols=(1,),
+        )
+        pdf.draw_sub_heading(f"11.1 Template Findings ({len(nuc_findings)})")
+        pdf.draw_table(
+            ["Severity", "Template ID", "Name", "CVE / CWE", "Matched At", "Extracted"],
+            [
+                (
+                    str(nf.get("severity") or "unknown").upper(),
+                    nf.get("template_id", ""),
+                    nf.get("name", ""),
+                    ", ".join((nf.get("cve_ids") or [])[:2] + (nf.get("cwe_ids") or [])[:1]) or "-",
+                    nf.get("matched_at") or nf.get("host") or "",
+                    ", ".join(nf.get("extracted_masked") or []) or "-",
+                )
+                for nf in nuc_findings
+            ],
+            col_widths=(64.0, 128.0, 156.0, 108.0, 212.0, 110.0),
+            tone_cols=(0,),
+            mono_cols=(1, 4, 5),
+            empty_msg="No Nuclei findings reported.",
+        )
+        if nuc_errors:
+            pdf.draw_sub_heading("11.2 Warnings / Errors")
+            pdf.draw_table(["Error"], [(e,) for e in nuc_errors], col_widths=(778.0,))
     return pdf.to_bytes()
 
 
