@@ -14,7 +14,7 @@
 [![Python](https://img.shields.io/badge/Python-3.9%2B-blue?style=flat-square&logo=python)](https://python.org)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-purple?style=flat-square)](https://github.com/VictorAzariah/EndpointGalaxy)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-4.11.0-orange?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-4.12.0-orange?style=flat-square)](CHANGELOG.md)
 
 </div>
 
@@ -232,7 +232,7 @@ endpointgalaxy example.com --company "Acme Corp" \
 | `--no-extended-passive` | Skip extended passive red-team checks (TLS, headers, DKIM/MTA-STS, SaaS/IdP, ASN, buckets, registries, well-known) |
 | `--no-port-scan` | Skip Nmap port scanning on resolving hosts |
 | `--nmap-max-hosts N` | Max unique resolving IPs for Nmap port scan (default: `5`) |
-| `--nmap-timeout SECS` | Per-host Nmap timeout in seconds (default: `300`) |
+| `--nmap-timeout SECS` | Per-host Nmap timeout in seconds (default: `0` = no timeout; stops only if unreachable) |
 
 ### 5. DNS Options
 | Option | Description |

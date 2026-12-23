@@ -94,3 +94,25 @@ def test_preflight_censys_v3_pat_with_and_without_org_id(capsys):
     assert eff_bad["censys_token"] == ""
     print_preflight_summary(res_bad)
     assert fake_pat not in capsys.readouterr().out
+
+
+def test_preflight_zoomeye_v2_endpoint_and_error_code():
+    seen = []
+
+    def fake_ok(method, url, headers=None, **kw):
+        seen.append((method, url, dict(headers or {})))
+        return 200, '{"code": 60000, "message": "success"}', ""
+
+    res_ok, eff_ok = run_preflight({"zoomeye": "ZOOM_KEY_VALID_12345"}, probe_fn=fake_ok)
+    assert {r.key_name: r for r in res_ok}["zoomeye"].status == "Valid"
+    assert eff_ok["zoomeye"] == "ZOOM_KEY_VALID_12345"
+    assert seen[0][0] == "POST"
+    assert seen[0][1] == "https://api.zoomeye.ai/v2/userinfo"
+    assert seen[0][2]["API-KEY"] == "ZOOM_KEY_VALID_12345"
+
+    res_bad, eff_bad = run_preflight(
+        {"zoomeye": "ZOOM_KEY_BAD_123456"},
+        probe_fn=lambda *a, **kw: (200, '{"code": 40001, "message": "invalid key"}', ""),
+    )
+    assert {r.key_name: r for r in res_bad}["zoomeye"].status == "Authentication rejected"
+    assert eff_bad["zoomeye"] == ""

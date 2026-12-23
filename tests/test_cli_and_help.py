@@ -218,6 +218,7 @@ def test_all_cli_options_parse_correctly():
     ["example.com", "--crawl-max-pages", "0"],
     ["example.com", "--nmap-max-hosts", "0"],
     ["example.com", "--nmap-timeout", "2"],
+    ["example.com", "--nmap-timeout", "-1"],
     ["example.com", "--dir-max-targets", "0"],
     ["example.com", "--dir-timeout", "5"],
     ["example.com", "--dir-scan", "invalid_tool"],

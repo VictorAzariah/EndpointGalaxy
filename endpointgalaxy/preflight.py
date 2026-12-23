@@ -21,7 +21,7 @@ _PROVIDER_PROBES: Dict[str, Tuple[str, str, str, str, bool]] = {
     "fullhunt": ("FullHunt.io", "GET", "https://fullhunt.io/api/v1/auth/status", "header:X-API-KEY", True),
     "binaryedge": ("BinaryEdge", "GET", "https://api.binaryedge.io/v2/user/subscription", "header:X-Key", True),
     "chaos": ("ProjectDiscovery Chaos", "GET", "", "unverifiable", False),
-    "zoomeye": ("ZoomEye", "GET", "https://api.zoomeye.org/resources-info", "header:API-KEY", True),
+    "zoomeye": ("ZoomEye", "POST", "https://api.zoomeye.ai/v2/userinfo", "header:API-KEY", True),
     "leakix": ("LeakIX", "GET", "", "unverifiable", False),
     "ipinfo": ("IPinfo", "GET", "https://ipinfo.io/me", "bearer", True),
     "github": ("GitHub", "GET", "https://api.github.com/rate_limit", "bearer", True),
@@ -183,6 +183,15 @@ def run_preflight(
 
         code, body, err = probe(method, url, headers=headers, params=params, timeout=timeout)
         status, detail, keep_enabled = _classify_http_auth_response(code, body, err)
+        if key_name == "zoomeye" and code == 200 and body:
+            try:
+                zdata = json.loads(body)
+                zcode = zdata.get("code") if isinstance(zdata, dict) else None
+                if zcode is not None and zcode != 60000:
+                    zmsg = str(zdata.get("message") or f"code {zcode}")[:100]
+                    status, detail, keep_enabled = "Authentication rejected", f"ZoomEye v2 error: {zmsg}", False
+            except Exception:
+                pass
         if not keep_enabled:
             effective_keys[key_name] = ""
         results.append(ApiPreflightResult(

@@ -1461,7 +1461,7 @@ def run_nmap_port_scans(
     host_ips: Dict[str, List[str]],
     *,
     max_hosts: int = 5,
-    timeout_per_host: int = 300,
+    timeout_per_host: Optional[int] = 0,
     allow_external_tools: bool = True,
     find_exe_fn: Optional[Callable[[Sequence[str]], Optional[str]]] = None,
     subproc_fn: Optional[Callable[..., SubprocessOutcome]] = None,
@@ -1470,7 +1470,8 @@ def run_nmap_port_scans(
     """
     Execute Nmap port scan:
       `nmap -p- -sS -Pn -n --min-rate 140 <host> --open -sVC`
-    against resolving target IPs (deduplicated by IP, falling back to `-sT` ONLY if
+    against resolving target IPs (no timeout by default when `timeout_per_host` is 0/None;
+    stops only when the IP is unreachable or user interrupts, falling back to `-sT` ONLY if
     OS lacks raw-socket / Npcap privileges for `-sS`).
     """
     if not allow_external_tools:
@@ -1497,6 +1498,9 @@ def run_nmap_port_scans(
     targets = list(ip_to_hosts.items())[:max_hosts]
     scan_results: List[Dict[str, Any]] = []
 
+    eff_timeout: Optional[int] = None if (timeout_per_host is None or int(timeout_per_host) <= 0) else int(timeout_per_host)
+    timeout_note = "no timeout; stops only if unreachable" if eff_timeout is None else f"timeout={eff_timeout}s"
+
     for ip, assoc_hosts in targets:
         with tempfile.TemporaryDirectory(prefix="eg_nmap_") as tmpdir:
             xml_path = os.path.join(tmpdir, "nmap_out.xml")
@@ -1517,9 +1521,13 @@ def run_nmap_port_scans(
             scan_type = "-sS"
             cmd_used = " ".join(cmd_ss[:-2])
             if logger:
-                logger.info(f"    [Nmap] running: nmap -p- -sS -Pn -n --min-rate 140 {ip} --open -sVC (hosts: {', '.join(assoc_hosts[:3])})", COLORS.Fore.CYAN)
+                logger.info(
+                    f"    [Nmap] running: nmap -p- -sS -Pn -n --min-rate 140 {ip} --open -sVC "
+                    f"({timeout_note}; hosts: {', '.join(assoc_hosts[:3])})",
+                    COLORS.Fore.CYAN,
+                )
 
-            out = run_cmd(cmd_ss, timeout=timeout_per_host, logger=logger)
+            out = run_cmd(cmd_ss, timeout=eff_timeout, logger=logger)
             err_low = f"{out.stderr}\n{out.stdout}\n{out.error}".lower()
             priv_keywords = ("requires root privileges", "raw socket", "privileged", "npcap", "winpcap", "you requested a scan type")
             if out.returncode != 0 and any(k in err_low for k in priv_keywords):
@@ -1541,7 +1549,20 @@ def run_nmap_port_scans(
                 ]
                 scan_type = "-sT (unprivileged fallback)"
                 cmd_used = " ".join(cmd_st[:-2])
-                out = run_cmd(cmd_st, timeout=timeout_per_host, logger=logger)
+                out = run_cmd(cmd_st, timeout=eff_timeout, logger=logger)
+                err_low = f"{out.stderr}\n{out.stdout}\n{out.error}".lower()
+
+            unreachable_keywords = (
+                "network is unreachable",
+                "no route to host",
+                "host seems down",
+                "0 hosts up",
+                "failed to resolve",
+                "could not determine",
+            )
+            is_unreachable = any(k in err_low for k in unreachable_keywords)
+            if is_unreachable and logger:
+                logger.warn(f"    [Nmap] {ip} appears unreachable; stopping scan on this host.")
 
             parsed_ports: List[Dict[str, Any]] = []
             if os.path.isfile(xml_path):
@@ -1573,7 +1594,12 @@ def run_nmap_port_scans(
                 "timed_out": bool(out.timed_out),
                 "returncode": out.returncode,
                 "open_ports": parsed_ports,
-                "error": "" if out.returncode == 0 else (out.stderr.strip() or out.error or f"exit {out.returncode}"),
+                "unreachable": is_unreachable,
+                "error": (
+                    "host unreachable"
+                    if is_unreachable and not parsed_ports
+                    else ("" if out.returncode == 0 else (out.stderr.strip() or out.error or f"exit {out.returncode}"))
+                ),
             })
 
     return {
@@ -1705,10 +1731,11 @@ def run_comprehensive_recon(
     if not getattr(args, "no_port_scan", False):
         if logger:
             logger.info("[Recon: Active Nmap Port Scan] Scanning resolving IPs (`nmap -p- -sS -Pn -n --min-rate 140 --open -sVC`)...", COLORS.Fore.MAGENTA)
+        raw_nt = getattr(args, "nmap_timeout", 0)
         recon_out["port_scan"] = run_nmap_port_scans(
             host_ips or {},
             max_hosts=int(getattr(args, "nmap_max_hosts", 5) or 5),
-            timeout_per_host=int(getattr(args, "nmap_timeout", 300) or 300),
+            timeout_per_host=0 if raw_nt is None else int(raw_nt),
             allow_external_tools=allow_ext,
             logger=logger,
         )

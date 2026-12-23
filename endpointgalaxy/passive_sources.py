@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import re
 from typing import Dict, List, Optional, Set
 from urllib.parse import quote as url_quote
@@ -19,6 +20,27 @@ def _record_first_seen(meta: Optional[Dict[str, str]], domain: str, ts: Optional
     prev = meta.get(domain)
     if not prev or ts_clean < prev:
         meta[domain] = ts_clean
+
+
+def _format_api_error(resp, hint: str = "") -> str:
+    """Return a concise, sanitized API error detail alongside the HTTP status code."""
+    status = getattr(resp, "status_code", "?")
+    detail = ""
+    try:
+        payload = resp.json()
+        if isinstance(payload, dict):
+            for key in ("error", "message", "detail", "reason"):
+                val = payload.get(key)
+                if isinstance(val, str) and val.strip():
+                    detail = val.strip()[:120]
+                    break
+                if isinstance(val, dict) and isinstance(val.get("message"), str):
+                    detail = val["message"].strip()[:120]
+                    break
+    except Exception:
+        detail = ""
+    parts = [p for p in (detail, hint) if p]
+    return f"HTTP {status} ({'; '.join(parts)})" if parts else f"HTTP {status}"
 
 
 def _safe_json(resp, source: str, logger: Optional[DiagnosticLogger]) -> Optional[object]:
@@ -439,7 +461,11 @@ def fetch_shodan_subdomains(
         )
         if not r or r.status_code != 200:
             if r is not None:
-                print(COLORS.Fore.YELLOW + f"    [Shodan] HTTP {r.status_code}")
+                hint = (
+                    "Shodan free tier supports InternetDB host lookup, not /dns/domain"
+                    if r.status_code == 403 else ""
+                )
+                print(COLORS.Fore.YELLOW + f"    [Shodan] {_format_api_error(r, hint)}")
             return []
         data = _safe_json(r, "Shodan", logger)
         if not isinstance(data, dict):
@@ -705,7 +731,11 @@ def fetch_censys_subdomains(
             )
             if not r or r.status_code != 200:
                 if r is not None:
-                    print(COLORS.Fore.YELLOW + f"    [Censys/v3] HTTP {r.status_code}")
+                    hint = (
+                        "Censys Free tier blocks /v3/global/search/query; host lookup /v3/global/asset/host/{ip} or Starter+ with --censys-org-id required"
+                        if r.status_code == 403 else ""
+                    )
+                    print(COLORS.Fore.YELLOW + f"    [Censys/v3] {_format_api_error(r, hint)}")
                 return []
             data = _safe_json(r, "Censys/v3", logger)
             if isinstance(data, dict):
@@ -768,7 +798,11 @@ def fetch_chaos(
         )
         if not r or r.status_code != 200:
             if r is not None:
-                print(COLORS.Fore.YELLOW + f"    [Chaos] HTTP {r.status_code}")
+                hint = (
+                    "invalid or expired PDCP API key (check cloud.projectdiscovery.io)"
+                    if r.status_code == 401 else ""
+                )
+                print(COLORS.Fore.YELLOW + f"    [Chaos] {_format_api_error(r, hint)}")
             return []
         data = _safe_json(r, "Chaos", logger)
         if isinstance(data, dict):
@@ -791,36 +825,56 @@ def fetch_zoomeye(
     retries: int = 2,
     logger: Optional[DiagnosticLogger] = None,
 ) -> List[str]:
-    """ZoomEye domain search."""
+    """ZoomEye API v2 domain search (`api.zoomeye.ai/v2/search` with base64 query)."""
     if not api_key:
         return []
     hosts: Set[str] = set()
     try:
+        q_b64 = base64.b64encode(f'domain="{domain}"'.encode("utf-8")).decode("ascii")
         r = http_request_with_retry(
-            "GET",
-            "https://api.zoomeye.org/domain/search",
-            headers={"API-KEY": api_key},
-            params={"q": domain, "type": 1, "page": 1},
+            "POST",
+            "https://api.zoomeye.ai/v2/search",
+            headers={"API-KEY": api_key, "Accept": "application/json"},
+            json_body={"qbase64": q_b64, "page": 1, "pagesize": 100},
             timeout=timeout,
             retries=retries,
             logger=logger,
-            source_name="ZoomEye",
+            source_name="ZoomEye/v2",
         )
         if not r or r.status_code != 200:
             if r is not None:
-                print(COLORS.Fore.YELLOW + f"    [ZoomEye] HTTP {r.status_code}")
+                hint = "verify ZoomEye v2 API key from zoomeye.ai/profile" if r.status_code in (401, 403) else ""
+                print(COLORS.Fore.YELLOW + f"    [ZoomEye/v2] {_format_api_error(r, hint)}")
             return []
-        data = _safe_json(r, "ZoomEye", logger)
+        data = _safe_json(r, "ZoomEye/v2", logger)
         if isinstance(data, dict):
-            for item in data.get("list") or []:
+            zcode = data.get("code")
+            if zcode is not None and zcode != 60000:
+                print(COLORS.Fore.YELLOW + f"    [ZoomEye/v2] API error {zcode}: {str(data.get('message') or '')[:120]}")
+                return []
+            for item in data.get("data") or []:
                 if not isinstance(item, dict):
                     continue
-                outcome = validate_and_normalize_domain(item.get("name") or "")
-                if outcome.is_valid and is_in_scope(outcome.normalized, domain):
-                    hosts.add(outcome.normalized)
-        print(COLORS.Fore.CYAN + f"    [ZoomEye] {len(hosts)} subdomains")
+                candidates: List[str] = []
+                dom_val = item.get("domain")
+                if isinstance(dom_val, str):
+                    candidates.append(dom_val)
+                elif isinstance(dom_val, list):
+                    candidates.extend(str(x) for x in dom_val if x)
+                if item.get("name"):
+                    candidates.append(str(item["name"]))
+                ssl_obj = item.get("ssl")
+                if isinstance(ssl_obj, dict):
+                    cn = ((ssl_obj.get("cert") or {}).get("subject") or {}).get("cn")
+                    if isinstance(cn, str) and cn:
+                        candidates.append(cn)
+                for cand in candidates:
+                    outcome = validate_and_normalize_domain(cand, allow_leading_wildcard_strip=True)
+                    if outcome.is_valid and is_in_scope(outcome.normalized, domain):
+                        hosts.add(outcome.normalized)
+        print(COLORS.Fore.CYAN + f"    [ZoomEye/v2] {len(hosts)} subdomains")
     except Exception as exc:
-        print(COLORS.Fore.YELLOW + f"    [ZoomEye] error: {exc}")
+        print(COLORS.Fore.YELLOW + f"    [ZoomEye/v2] error: {exc}")
     return sorted(hosts)
 
 

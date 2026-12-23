@@ -91,8 +91,15 @@ def test_api_key_sources_reject_invalid_and_out_of_scope(monkeypatch):
             return _FakeResponse(200, json_data={"result": {"hits": [{"names": ["*.cs.example.com", "example.com.bad.org"]}]}})
         if "projectdiscovery.io" in url:
             return _FakeResponse(200, json_data={"subdomains": ["ch", "ch2.example.com"]})
-        if "zoomeye.org" in url:
-            return _FakeResponse(200, json_data={"list": [{"name": "ze.example.com"}, {"name": "other.net"}]})
+        if "zoomeye.ai/v2/search" in url:
+            return _FakeResponse(200, json_data={
+                "code": 60000,
+                "data": [
+                    {"domain": "ze.example.com"},
+                    {"domain": "other.net"},
+                    {"ssl": {"cert": {"subject": {"cn": "*.sslze.example.com"}}}},
+                ],
+            })
         return _FakeResponse(404)
 
     monkeypatch.setattr(passive_sources, "http_request_with_retry", fake_http)
@@ -103,7 +110,28 @@ def test_api_key_sources_reject_invalid_and_out_of_scope(monkeypatch):
     assert passive_sources.fetch_binaryedge("example.com", "k") == ["be.example.com"]
     assert passive_sources.fetch_censys_subdomains("example.com", "id", "sec") == ["cs.example.com"]
     assert passive_sources.fetch_chaos("example.com", "k") == ["ch.example.com", "ch2.example.com"]
-    assert passive_sources.fetch_zoomeye("example.com", "k") == ["ze.example.com"]
+    assert passive_sources.fetch_zoomeye("example.com", "k") == ["sslze.example.com", "ze.example.com"]
+
+
+def test_api_error_hints_printed_for_shodan_censys_and_chaos(monkeypatch, capsys):
+    def fake_err(method, url, **kw):
+        if "shodan.io" in url:
+            return _FakeResponse(403, json_data={"error": "Requires membership or higher"})
+        if "api.platform.censys.io" in url:
+            return _FakeResponse(403, json_data={"error": "Organization required"})
+        if "dns.projectdiscovery.io" in url:
+            return _FakeResponse(401, json_data={"message": "Unauthorized"})
+        return _FakeResponse(404)
+
+    monkeypatch.setattr(passive_sources, "http_request_with_retry", fake_err)
+    assert passive_sources.fetch_shodan_subdomains("example.com", "k") == []
+    assert passive_sources.fetch_censys_subdomains("example.com", api_token="tok") == []
+    assert passive_sources.fetch_chaos("example.com", "k") == []
+    out = capsys.readouterr().out
+    assert "Requires membership or higher" in out
+    assert "InternetDB" in out
+    assert "Organization required" in out
+    assert "PDCP API key" in out
 
 
 def test_censys_v3_pat_subdomains_and_org_search(monkeypatch):

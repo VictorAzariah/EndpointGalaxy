@@ -113,6 +113,30 @@ def test_scan_js_content_detects_secrets_masks_values_and_filters_noise():
         assert secret not in serialized
 
 
+def test_scan_js_content_detects_new_pathplunderer_parity_patterns():
+    heroku = "12345678-9abc-def0-1234-567890abcdef"
+    cf_tok = "Cf" + "9xLmN3qR7tW2pK8vF5jH1dC6gM4nZ0yUab12"
+    dd_key = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
+    fb_key = "FB" + "x9LmN3qR7tW2pK8vF5jH1dC6gM4nZ0yU"
+    body = "\n".join([
+        f'heroku_api_key = "{heroku}"',
+        f'cloudflare_token = "{cf_tok}"',
+        f'datadog_key = "{dd_key}"',
+        'const fb = "https://acme-prod.firebaseio.com";',
+        f'{{"apiKey": "{fb_key}"}}',
+    ])
+    findings = js_secrets.scan_js_content("https://example.com/app.js", body)
+    found_types = {f.secret_type for f in findings}
+    assert "Heroku API Key" in found_types
+    assert "Cloudflare API Token" in found_types
+    assert "Datadog API Key" in found_types
+    assert "Firebase Database URL" in found_types
+    assert "Firebase Config API Key" in found_types
+    serialized = json.dumps([f.to_dict() for f in findings])
+    for raw in (heroku, cf_tok, dd_key, fb_key):
+        assert raw not in serialized
+
+
 def test_scan_js_secrets_skips_vendor_libs_404s_and_soft_html_pages():
     records = [
         EndpointRecord(url="https://app.example.com/assets/app.js", host="app.example.com", is_js=True, scope_class="in_scope"),

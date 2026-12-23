@@ -470,3 +470,26 @@ def test_reverse_ip_uses_censys_v3_pat_bearer_auth():
     assert req[2]["X-Organization-ID"] == fake_org
     assert req[2]["Accept"] == "application/vnd.censys.api.v3.host.v1+json"
     assert req[3] == {"organization_id": fake_org}
+
+
+def test_nmap_defaults_to_no_timeout_and_stops_on_unreachable():
+    seen_timeouts = []
+
+    def fake_sub(cmd, timeout=None, logger=None):
+        seen_timeouts.append(timeout)
+        if "198.51.100.99" in cmd:
+            return SubprocessOutcome(1, "Note: Host seems down.\nNmap done: 1 IP address (0 hosts up)", "Network is unreachable")
+        return SubprocessOutcome(0, "22/tcp open ssh OpenSSH 9.6\n", "")
+
+    res = recon.run_nmap_port_scans(
+        {"a.example.com": ["203.0.113.10"], "b.example.com": ["198.51.100.99"]},
+        timeout_per_host=0,
+        find_exe_fn=lambda _: "/usr/bin/nmap",
+        subproc_fn=fake_sub,
+    )
+    assert seen_timeouts == [None, None]
+    by_ip = {s["ip"]: s for s in res["scans"]}
+    assert by_ip["203.0.113.10"]["unreachable"] is False
+    assert by_ip["203.0.113.10"]["open_ports"][0]["port"] == 22
+    assert by_ip["198.51.100.99"]["unreachable"] is True
+    assert by_ip["198.51.100.99"]["error"] == "host unreachable"

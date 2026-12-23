@@ -243,14 +243,15 @@ class SubprocessOutcome:
 def run_subprocess_detailed(
     cmd: Sequence[str],
     input_text: Optional[str] = None,
-    timeout: int = 60,
+    timeout: Optional[int] = 60,
     logger: Optional[DiagnosticLogger] = None,
     env: Optional[Dict[str, str]] = None,
 ) -> SubprocessOutcome:
-    """Run an external command safely and return stdout, stderr, returncode, and timeout state."""
+    """Run an external command safely (`timeout=None` or `<= 0` disables timeout)."""
     if not cmd:
         return SubprocessOutcome(returncode=1, stdout="", stderr="", error="empty command")
     cmd_list = [str(part) for part in cmd]
+    eff_timeout: Optional[int] = None if (timeout is None or timeout <= 0) else int(timeout)
     try:
         r = subprocess.run(
             cmd_list,
@@ -260,7 +261,7 @@ def run_subprocess_detailed(
             encoding="utf-8",
             errors="replace",
             check=False,
-            timeout=timeout,
+            timeout=eff_timeout,
             shell=False,
             env=env,
         )

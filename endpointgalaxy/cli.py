@@ -174,7 +174,7 @@ Environment variables:
     g_company.add_argument("--no-extended-passive", action="store_true", help="Skip extended passive red-team checks (TLS, headers, DKIM/MTA-STS, SaaS/IdP, ASN, buckets, registries, well-known)")
     g_company.add_argument("--no-port-scan", action="store_true", help="Skip Nmap port scanning on resolving hosts")
     g_company.add_argument("--nmap-max-hosts", type=int, default=5, metavar="N", help="Max unique resolving IPs for Nmap port scan (default: 5)")
-    g_company.add_argument("--nmap-timeout", type=int, default=300, metavar="SECS", help="Per-host Nmap timeout in seconds (default: 300)")
+    g_company.add_argument("--nmap-timeout", type=int, default=0, metavar="SECS", help="Per-host Nmap timeout in seconds (default: 0 = no timeout; stops only if unreachable)")
 
     # 5. DNS Options
     g_dns = parser.add_argument_group("5. DNS Options")
@@ -351,8 +351,9 @@ def _validate_numeric_args(parser: argparse.ArgumentParser, args: argparse.Names
         parser.error("--crawl-max-pages must be >= 1")
     if getattr(args, "nmap_max_hosts", 5) < 1:
         parser.error("--nmap-max-hosts must be >= 1")
-    if getattr(args, "nmap_timeout", 300) < 5:
-        parser.error("--nmap-timeout must be >= 5")
+    nmap_t = getattr(args, "nmap_timeout", 0)
+    if nmap_t < 0 or (0 < nmap_t < 5):
+        parser.error("--nmap-timeout must be 0 (no timeout) or >= 5")
     if getattr(args, "dir_max_targets", 10) < 1:
         parser.error("--dir-max-targets must be >= 1")
     if getattr(args, "dir_timeout", 180) < 10:

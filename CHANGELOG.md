@@ -4,6 +4,21 @@ All notable changes to EndpointGalaxy (`endpointgalaxy`) are documented in this 
 
 The format follows [Semantic Versioning](https://semver.org/).
 
+## [4.12.0] - 2026-12-23
+
+### Fixed
+- **ZoomEye API v2 Migration (`preflight.py`, `passive_sources.py`)**:
+  - Updated preflight from deprecated `GET https://api.zoomeye.org/resources-info` to `POST https://api.zoomeye.ai/v2/userinfo` (validating JSON `code == 60000`).
+  - Updated `fetch_zoomeye()` from v1 `api.zoomeye.org/domain/search` to `POST https://api.zoomeye.ai/v2/search` using base64-encoded `qbase64` queries and parsing `data[].domain` / `name` / `ssl.cert.subject.cn`.
+- **Actionable API Error Reasons (`passive_sources.py`)**:
+  - Added `_format_api_error()` to print sanitized JSON `error`/`message` reasons and tier hints for `Shodan` `403` (free tier lacks `/dns/domain`, use InternetDB), `Censys/v3` `403` (free tier blocks `/v3/global/search/query`; host lookup or Starter+ with `--censys-org-id` required), `Chaos` `401` (invalid/expired PDCP key), and `ZoomEye/v2`.
+- **No Default Nmap Timeout (`cli.py`, `recon.py`, `utils.py`)**:
+  - Changed `--nmap-timeout` default from `300` to `0` (`0` = no timeout; passes `timeout=None` to `subprocess.run()` so full 65k-port scans never get killed mid-run). Fixed the `or 300` bug in `recon.py` that ignored explicit `0`, and added unreachable-host detection (`0 hosts up`, `Network is unreachable`, `No route to host`, `Host seems down`, `Failed to resolve`) to stop cleanly only when a host is unreachable.
+
+### Added
+- **7 Additional High-Signal Secret Patterns (`js_secrets.py`)**:
+  - Added `AWS Session Token`, `Heroku API Key`, `Cloudflare API Token`, `Datadog API Key`, `Artifactory Token`, `Firebase Database URL`, and `Firebase Config API Key` (bringing built-in patterns from 34 → 41 with entropy, placeholder filtering, and strict masking).
+
 ## [4.11.0] - 2026-12-23
 
 ### Changed
