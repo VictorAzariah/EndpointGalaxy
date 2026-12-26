@@ -14,7 +14,7 @@
 [![Python](https://img.shields.io/badge/Python-3.9%2B-blue?style=flat-square&logo=python)](https://python.org)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-purple?style=flat-square)](https://github.com/VictorAzariah/EndpointGalaxy)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-4.14.0-orange?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-4.15.0-orange?style=flat-square)](CHANGELOG.md)
 
 </div>
 
@@ -55,7 +55,7 @@ It combines **15+ passive intelligence sources**, organization-name discovery, m
 - **AlienVault OTX** & **URLScan.io** (scope-prioritized)
 - **Crawlers & multi-file secrets in all modes by default**: built-in PathPlunderer-style `LivePageCrawler` (right-page HTML/JS/CSS/sitemap/open-directory crawling with SPA deduplication & static-junk filtering) + external `gau`, `urlfinder`, `gospider`, `hakrawler`, `katana`, and multi-file secret/path extraction run across `subdomains`, `endpoints`, and `both` modes by default (unless disabled via `--no-crawl`, `--no-js-secrets`/`--no-file-secrets`, `--no-http-probe`, or `--offline`)
 - **403 & error-host resilience**: passive/archive discovery continues cleanly even when live targets return `401`, `403`, `404`, `429`, `5xx`, timeouts, or TLS errors
-- **Non-destructive subdomain takeover checks**: correlates dangling `CNAME` records and provider fingerprints (`potential` to `manually_verified`), suppressing generic 404/NXDOMAIN false positives
+- **Multi-method non-destructive subdomain & domain takeover checks**: traces full multi-hop `CNAME` chains (even on `NXDOMAIN`/`NO_DATA`), matches 40+ cloud/SaaS provider body, header, redirect `Location`, and TLS SAN fingerprints, audits dangling `NS` delegations / `MX` exchanges / `SPF include:` targets, and optionally corroborates via installed read-only `subzy`/`subjack` (`potential` → `manually_verified`, suppressing generic 404/403/NXDOMAIN false positives)
 - **Context-aware sensitive URL classification**: structural scoring over path segments, extensions, filenames, and query parameter metadata instead of noisy substring matching
 - **Multi-file secret, credential & file-path extraction (`--no-js-secrets` / `--no-file-secrets`, `--js-max-files` / `--max-secret-files`)**: scans ALL potential fetched text files (JS, HTML, JSON, `.env`, YAML, XML, `.map`, INI, properties, config, SQL, logs, txt — skipping binary/vendor assets and HTML error pages) to detect exposed cloud/API keys, DB credentials, tokens, OS file paths, source-map paths, config refs, and internal API routes with strict value masking
 - **Full OSINT & Nmap Recon Suite (enabled automatically with `--company` or `--mode both`)**:

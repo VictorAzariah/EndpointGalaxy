@@ -935,20 +935,21 @@ def print_segmented_cli_report(
 
     _print_cli_section("SUBDOMAIN TAKEOVER INDICATORS", f"count={len(takeover)}")
     _print_cli_table(
-        ["Subdomain", "Confidence", "Provider", "CNAME Target", "HTTP", "Reason"],
+        ["Subdomain", "Confidence", "Provider", "Method", "Target", "HTTP", "Reason"],
         [
             (
                 t.get("subdomain", ""),
                 t.get("confidence", ""),
                 t.get("provider", ""),
+                t.get("detection_source", ""),
                 t.get("cname_target", "") or "-",
                 t.get("http_status") if t.get("http_status") is not None else "-",
                 t.get("reason", ""),
             )
             for t in takeover
         ],
-        col_widths=(26, 12, 18, 24, 6, 36),
-        tone_cols=(1, 4),
+        col_widths=(22, 11, 16, 18, 20, 6, 30),
+        tone_cols=(1, 5),
         empty_msg="  No subdomain takeover indicators detected.",
     )
 
@@ -1513,12 +1514,13 @@ def render_html_report(report_data: Dict[str, Any]) -> str:
     )
 
     takeover_table = _html_table(
-        ["Subdomain", "Confidence", "Provider", "CNAME Target", "HTTP", "Evidence", "Reason", "Remediation"],
+        ["Subdomain", "Confidence", "Provider", "Method", "Target", "HTTP", "Evidence", "Reason", "Remediation"],
         [
             (
                 t.get("subdomain", ""),
                 t.get("confidence", ""),
                 t.get("provider", ""),
+                t.get("detection_source", ""),
                 t.get("cname_target", "") or "-",
                 t.get("http_status") if t.get("http_status") is not None else "-",
                 t.get("http_evidence", ""),
@@ -1527,8 +1529,8 @@ def render_html_report(report_data: Dict[str, Any]) -> str:
             )
             for t in takeover
         ],
-        badge_cols=(1, 4),
-        mono_cols=(0, 3),
+        badge_cols=(1, 5),
+        mono_cols=(0, 3, 4),
         empty_msg="No subdomain takeover indicators detected.",
     )
 

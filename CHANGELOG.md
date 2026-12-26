@@ -4,6 +4,18 @@ All notable changes to EndpointGalaxy (`endpointgalaxy`) are documented in this 
 
 The format follows [Semantic Versioning](https://semver.org/).
 
+## [4.15.0] - 2026-12-26
+
+### Added & Fixed
+- **Multi-Method Subdomain & Domain Takeover Detection (`dns_engine.py`, `takeover.py`, `engine.py`, `reporting.py`, `tool_health.py`, `doctor.py`)**:
+  - Added `MultiResolver.query_records()` and `MultiResolver.resolve_cname_chain()` so multi-hop `CNAME` chains are traced **even when `A` returns `NXDOMAIN`/`NO_DATA`** (fixing a major blind spot where dangling CNAME subdomains were skipped).
+  - Expanded provider fingerprints from 21 → **45** cloud/SaaS entries (adding GitLab Pages, Cloudflare Pages/Workers, GCS, App Engine, Firebase Hosting, AWS Elastic Beanstalk/CloudFront/Amplify, Render, Railway, DigitalOcean App Platform, HubSpot, Squarespace, WordPress.com, Intercom, Campaign Monitor, Tilda, Wix, Strikingly, Framer, Kinsta/WP Engine, Agile CRM/Aftership/UserVoice, Acquia/HatenaBlog/Airee).
+  - Upgraded HTTP probing to check **both** `https://` and `http://`, inspect `follow_redirects=False` `Location` headers + landing pages, match provider HTTP response **headers**, and inspect TLS certificate **SANs** for provider default certs.
+  - Added apex & subzone **dangling `NS` delegation** checks (`dns_ns_delegation` / `dns_ns_lame_delegation`), **dangling `MX` exchange** checks (`dns_mx_nxdomain`), and **dangling `SPF include:`/`redirect=`** checks (`dns_spf_nxdomain`).
+  - Added optional read-only corroboration via installed `subzy` / `subjack` (registered in `TOOL_SPECS`, `doctor.py`, and startup missing-tool warnings), merged without duplicates.
+  - Expanded takeover candidate selection to include verified company assets when not `--strict-scope` and unresolved records (up to 200) for hidden dangling CNAMEs.
+  - Added `Method` (`detection_source`) column to CLI & HTML takeover tables.
+
 ## [4.14.0] - 2026-12-26
 
 ### Added

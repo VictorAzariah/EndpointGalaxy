@@ -675,7 +675,7 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
         ("Subdomain / Passive", {"subfinder", "assetfinder", "findomain", "amass", "chaos", "github-subdomains", "gitlab-subdomains", "sublist3r", "tlsx", "cero", "uncover"}),
         ("DNS / ASN / Recon", {"dnsx", "puredns", "shuffledns", "massdns", "dnsgen", "altdns", "asnmap", "dnsrecon", "theHarvester", "whois", "dig"}),
         ("Archive / Crawling", {"gau", "urlfinder", "waybackurls", "hakrawler", "gospider", "katana"}),
-        ("Secrets / Scan / Git", {"trufflehog", "gitleaks", "gitdorker", "nmap", "pathplunderer", "dirb", "nuclei", "git"}),
+        ("Secrets / Scan / Git", {"trufflehog", "gitleaks", "gitdorker", "nmap", "pathplunderer", "dirb", "nuclei", "subzy", "subjack", "git"}),
     )
 
     if not getattr(args, "quiet", False):
@@ -775,7 +775,8 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
     if not getattr(args, "no_takeover", False):
         in_scope_records = [
             r for r in collector.records.values()
-            if is_in_scope(r.domain, domain) and r.category != ValidationCategory.POTENTIAL_WILDCARD
+            if (is_in_scope(r.domain, domain) or (r.scope == ScopeType.COMPANY_ASSET and not getattr(args, "strict_scope", False)))
+            and r.category != ValidationCategory.POTENTIAL_WILDCARD
         ]
         if in_scope_records:
             logger.info("\n[Subdomain Takeover Check]", COLORS.Fore.MAGENTA)
@@ -783,6 +784,7 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
                 in_scope_records,
                 domain,
                 resolver=resolver,
+                allow_external_tools=not getattr(args, "no_external_tools", False),
                 max_workers=min(10, max(2, args.domain_concurrency)),
                 timeout=min(float(args.timeout), 8.0),
                 logger=logger,

@@ -172,6 +172,53 @@ class MultiResolver:
             error=last_error or "all resolvers failed",
         )
 
+    def query_records(self, hostname: str, rdtype: str) -> Tuple[str, List[str]]:
+        """Query arbitrary DNS record type (CNAME/NS/MX/TXT/SRV/A/AAAA) with fallback chain."""
+        query = self._query_fn or self._dnspython_query
+        for ns in self._resolver_chain():
+            try:
+                status, vals = query(hostname, rdtype, ns, self.timeout)
+            except Exception:
+                continue
+            if status == DnsStatus.DNS_ERROR:
+                continue
+            return status, list(vals or [])
+        return DnsStatus.DNS_ERROR, []
+
+    def resolve_cname_chain(self, hostname: str, max_hops: int = 8) -> Tuple[List[str], str]:
+        """
+        Follow CNAME hops even when A queries return NXDOMAIN/NO_DATA (crucial for
+        dangling CNAME takeover detection). Returns `(chain_targets, terminal_a_status)`.
+        """
+        norm_start = (hostname or "").strip().lower().rstrip(".")
+        if not norm_start:
+            return [], DnsStatus.NO_DATA
+        chain: List[str] = []
+        seen: Set[str] = {norm_start}
+        current = norm_start
+
+        for _ in range(max(1, int(max_hops))):
+            st_c, vals_c = self.query_records(current, "CNAME")
+            if st_c != DnsStatus.RESOLVED or not vals_c:
+                break
+            next_hop = ""
+            for raw in vals_c:
+                cand = str(raw or "").strip().lower().rstrip(".")
+                out = validate_and_normalize_domain(cand)
+                if out.is_valid and out.normalized not in seen:
+                    next_hop = out.normalized
+                    break
+            if not next_hop:
+                break
+            seen.add(next_hop)
+            chain.append(next_hop)
+            current = next_hop
+
+        if not chain:
+            return [], DnsStatus.NO_DATA
+        terminal_res = self.resolve(chain[-1])
+        return chain, terminal_res.status
+
 
 class WildcardDetector:
     """

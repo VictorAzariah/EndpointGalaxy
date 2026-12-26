@@ -67,6 +67,8 @@ EXTERNAL_TOOLS: List[Tuple[str, List[str], str]] = [
     ("pathplunderer", ["pathplunderer", "PathPlunderer"], "Directory scanner (optional --dir-scan)"),
     ("dirb", ["dirb"], "HTTP directory scanner (optional --dir-scan)"),
     ("nuclei", ["nuclei"], "Template-based vulnerability scanner (optional --nuclei)"),
+    ("subzy", ["subzy"], "Subdomain takeover checker (optional corroboration)"),
+    ("subjack", ["subjack"], "Subdomain takeover checker (optional corroboration)"),
     ("dig", ["dig"], "DNS lookup / AXFR fallback"),
     ("git", ["git"], "Git client for repo self-updates"),
 ]
