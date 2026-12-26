@@ -14,7 +14,7 @@
 [![Python](https://img.shields.io/badge/Python-3.9%2B-blue?style=flat-square&logo=python)](https://python.org)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-purple?style=flat-square)](https://github.com/VictorAzariah/EndpointGalaxy)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-4.13.0-orange?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-4.14.0-orange?style=flat-square)](CHANGELOG.md)
 
 </div>
 
@@ -37,7 +37,7 @@ It combines **15+ passive intelligence sources**, organization-name discovery, m
 | 2 | Free passive APIs | `crt.sh`, `HackerTarget`, `CertSpotter`, `RapidDNS`, `BufferOver`, `ThreatMiner`, `ThreatCrowd`, `AlienVault OTX`, `LeakIX`, `Anubis-DB`, `URLScan/DNS`, `Wayback/DNS` |
 | 3 | API-key sources | `Shodan`, `SecurityTrails`, `VirusTotal v3`, `FullHunt`, `BinaryEdge`, `Censys`, `Chaos`, `ZoomEye` |
 | 4 | Company discovery | `crt.sh/org`, `ViewDNS Reverse WHOIS`, `Shodan org`, `Censys org`, `theHarvester` |
-| 5 | Active techniques | Zone transfer (`AXFR`), multi-probe wildcard detection, DNS brute-force (`puredns`/`shuffledns`/`massdns`/Python fallback) |
+| 5 | Active techniques | Multi-source NS discovery (`MultiResolver` + `dnspython` + `dig` + WHOIS/RDAP) & per-NS zone transfer (`AXFR`) audit (also across verified company apexes in `--mode both` / `--company`), multi-probe wildcard detection, DNS brute-force (`puredns`/`shuffledns`/`massdns`/Python fallback) |
 | 6 | ASN enrichment | `ipinfo` lookup + `asnmap` CIDR mapping + `amass` ASN enumeration |
 | 7 | Permutations | `dnsgen` / `altdns` / bounded Python permutation engine |
 | 8 | Verification | Multi-resolver DNS (`A`/`AAAA`/`CNAME`, `SERVFAIL` fallback) + optional `dnsx` pass |
@@ -238,7 +238,7 @@ endpointgalaxy example.com --company "Acme Corp" \
 ### 5. DNS Options
 | Option | Description |
 |---|---|
-| `--no-zone-transfer` | Skip DNS zone transfer (AXFR) checks |
+| `--no-zone-transfer` | Skip authoritative NS discovery and DNS zone transfer (AXFR) checks (primary + company domains) |
 | `--no-bruteforce` | Skip DNS brute-force discovery |
 | `--wordlist PATH` | Custom wordlist merged with built-in 1441-word list |
 | `--no-permutations` | Skip subdomain permutation scanning |

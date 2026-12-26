@@ -4,6 +4,15 @@ All notable changes to EndpointGalaxy (`endpointgalaxy`) are documented in this 
 
 The format follows [Semantic Versioning](https://semver.org/).
 
+## [4.14.0] - 2026-12-26
+
+### Added
+- **Multi-Nameserver Discovery & DNS Zone Transfer (AXFR) Auditing (`dns_engine.py`, `recon.py`, `engine.py`, `reporting.py`)**:
+  - Added `discover_nameservers()` aggregating `MultiResolver` `NS`, `dnspython` `NS`, `dig +short NS`, and WHOIS/RDAP delegated nameservers (deduplicated with resolved IPs and NXDOMAIN detection).
+  - Added `attempt_zone_transfer_detailed()` testing **every** discovered nameserver (trying resolved IPs first with `dig AXFR` fallback), classifying each NS outcome (`vulnerable`, `refused`, `timeout`, `unresolvable`, `error`), and retaining sample records while keeping legacy `attempt_zone_transfer() -> List[str]` backward-compatible.
+  - Added `audit_nameservers_and_zone_transfers()` to `run_comprehensive_recon()` so `--mode both` and `--company` automatically discover all NS and test AXFR across both the primary domain and unique registered apexes of verified company domains (reusing Phase 5 results unless WHOIS discovered extra NS; skipped with `--no-zone-transfer`).
+  - Added **Authoritative Nameservers & DNS Zone Transfer (AXFR)** reporting across CLI, HTML (`7.4b`), DOCX (`7.2b`), PDF (`7.2b`), and JSON (`zone_transfers`), and promoted vulnerable AXFR (`Critical`) and dangling NS (`High`) into **0. Potentially Vulnerable or Interesting**.
+
 ## [4.13.0] - 2026-12-23
 
 ### Added

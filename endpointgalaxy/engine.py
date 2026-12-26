@@ -42,6 +42,7 @@ from .dns_engine import (
     MultiResolver,
     WildcardDetector,
     attempt_zone_transfer,
+    attempt_zone_transfer_detailed,
     bruteforce_subdomains,
     load_resolvers_file,
     permutation_scan,
@@ -102,6 +103,8 @@ from .passive_sources import (
 from .state import ScanCheckpoint
 from .utils import COLORS, DiagnosticLogger, atomic_write_json, atomic_write_lines
 from .validation import classify_scope, extract_host, is_in_scope, normalize_url, validate_and_normalize_domain
+
+_ORIG_ATTEMPT_ZONE_TRANSFER = attempt_zone_transfer
 
 
 class DiscoveryCollector:
@@ -274,6 +277,7 @@ def run_subdomain_discovery(
     checkpoint: Optional[ScanCheckpoint] = None,
     resolver: Optional[MultiResolver] = None,
     detector: Optional[WildcardDetector] = None,
+    zt_detail_out: Optional[List[Dict[str, Any]]] = None,
     logger: Optional[DiagnosticLogger] = None,
 ) -> Set[str]:
     """
@@ -459,6 +463,7 @@ def run_subdomain_discovery(
         _sync_cp("phase4_company")
 
     # ── Phase 5: Active techniques ───────────────────────────────────────────
+    phase5_zt_detail: Optional[Dict[str, Any]] = None
     wc_sig = detector.probe_zone(domain)
     if wc_sig["active"]:
         first_wc = sorted(wc_sig["ips"])[:1] or sorted(wc_sig["ipv6"])[:1] or sorted(wc_sig["cnames"])[:1]
@@ -469,8 +474,19 @@ def run_subdomain_discovery(
     else:
         print(COLORS.Fore.MAGENTA + "\n[Phase 5] Active discovery techniques")
         if not getattr(args, "no_zone_transfer", False):
-            zt = attempt_zone_transfer(domain, logger=logger)
-            collector.add_candidates("zone-transfer", zt)
+            if attempt_zone_transfer is _ORIG_ATTEMPT_ZONE_TRANSFER:
+                phase5_zt_detail = attempt_zone_transfer_detailed(
+                    domain,
+                    resolver=resolver,
+                    allow_external_tools=not getattr(args, "no_external_tools", False),
+                    logger=logger,
+                )
+                if zt_detail_out is not None:
+                    zt_detail_out.append(phase5_zt_detail)
+                collector.add_candidates("zone-transfer", list(phase5_zt_detail.get("discovered_hosts") or []))
+            else:
+                zt = attempt_zone_transfer(domain, logger=logger)
+                collector.add_candidates("zone-transfer", zt)
         else:
             print(COLORS.Fore.YELLOW + "    [ZoneTransfer] skipped (--no-zone-transfer)")
 
@@ -709,6 +725,7 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
 
     subdomains: Set[str] = {domain}
     if do_subdomains:
+        phase5_zt_list: List[Dict[str, Any]] = []
         subdomains = run_subdomain_discovery(
             domain,
             company,
@@ -718,9 +735,11 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
             checkpoint=checkpoint,
             resolver=resolver,
             detector=detector,
+            zt_detail_out=phase5_zt_list,
             logger=logger,
         )
     else:
+        phase5_zt_list = []
         # Endpoints-only mode with --company: run company discovery + default active subdomain brute forcing + DNS verify
         if company:
             logger.info(f"\n[Company Domain Lookup] Discovering assets for '{company}'...", COLORS.Fore.MAGENTA)
@@ -1119,9 +1138,15 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
             crawled_bodies=crawler_text_cache,
             crawled_urls=all_discovered_urls,
             subdomain_names=sorted(collector.records.keys()),
+            company_domains=company_assets_all,
+            zone_transfer_results=phase5_zt_list or None,
             resolver=resolver,
             logger=logger,
         )
+        # Merge any newly discovered primary-domain AXFR hosts (e.g. from WHOIS-discovered extra NS)
+        for zt_entry in recon_data.get("zone_transfers") or []:
+            if isinstance(zt_entry, dict) and str(zt_entry.get("domain") or "").lower() == domain.lower():
+                collector.add_candidates("zone-transfer", list(zt_entry.get("discovered_hosts") or []))
 
     # Optional PathPlunderer / Dirb directory scan against alive in-scope endpoints
     known_schemes: Dict[str, str] = {}
@@ -1248,6 +1273,10 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
         if r.scope == ScopeType.COMPANY_ASSET
     ]
 
+    all_zone_transfers = list(recon_data.get("zone_transfers") or phase5_zt_list)
+    ns_discovered_count = sum(len(z.get("nameservers") or []) for z in all_zone_transfers if isinstance(z, dict))
+    axfr_vuln_count = sum(1 for z in all_zone_transfers if isinstance(z, dict) and z.get("vulnerable"))
+
     report_payload = {
         "tool": "EndpointGalaxy",
         "version": __version__,
@@ -1283,6 +1312,8 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
             "dev_artifacts": len(ext_p.get("external_dev_footprint") or []),
             "dir_scan_findings": len(dir_scan_data.get("findings") or []),
             "nuclei_findings": len(nuclei_scan_data.get("findings") or []),
+            "nameservers_discovered": ns_discovered_count,
+            "zone_transfer_vulnerable": axfr_vuln_count,
             "available_tools": len(available_tools),
             "missing_tools": len(missing_tools),
             **({"endpoint_stats": endpoint_stats} if endpoint_stats else {}),
@@ -1298,6 +1329,7 @@ def execute_scan(domain: str, args, api_keys: Dict[str, str], logger: Diagnostic
         "company_domains": company_domains_list,
         "takeover_findings": [f.to_dict() for f in takeover_findings],
         "recon": recon_data,
+        "zone_transfers": all_zone_transfers,
         "dir_scan": dir_scan_data,
         "nuclei_scan": nuclei_scan_data,
         "subdomains": {

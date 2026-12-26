@@ -179,7 +179,7 @@ Environment variables:
 
     # 5. DNS Options
     g_dns = parser.add_argument_group("5. DNS Options")
-    g_dns.add_argument("--no-zone-transfer", action="store_true", help="Skip DNS zone transfer (AXFR) checks")
+    g_dns.add_argument("--no-zone-transfer", action="store_true", help="Skip authoritative NS discovery & DNS zone transfer (AXFR) checks")
     g_dns.add_argument("--no-bruteforce", action="store_true", help="Skip DNS brute-force discovery")
     g_dns.add_argument("--wordlist", default="", metavar="PATH", help=f"Custom wordlist merged with built-in {len(BUILTIN_WORDLIST)}-word list")
     g_dns.add_argument("--no-permutations", action="store_true", help="Skip subdomain permutation scanning")

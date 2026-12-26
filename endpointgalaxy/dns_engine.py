@@ -270,68 +270,334 @@ def detect_wildcard(domain: str, resolver: Optional[MultiResolver] = None) -> Op
     return None
 
 
-def attempt_zone_transfer(
+def _resolve_ns_ips(
+    ns_host: str,
+    resolver: Optional[MultiResolver] = None,
+) -> Tuple[List[str], str]:
+    """Resolve an authoritative nameserver hostname to IPv4/IPv6 addresses."""
+    if resolver is not None:
+        try:
+            res = resolver.resolve(ns_host)
+            if res.status == DnsStatus.RESOLVED:
+                ips = sorted(set((res.ips or []) + (res.ipv6 or [])))
+                return ips, "resolved"
+            if res.status == DnsStatus.NXDOMAIN:
+                return [], "nxdomain"
+            if res.status == DnsStatus.NO_DATA:
+                return [], "no_data"
+            return [], "dns_error"
+        except Exception:
+            pass
+    try:
+        infos = socket.getaddrinfo(ns_host, None)
+        ips = sorted({str(info[4][0]) for info in infos if info and info[4]})
+        return (ips, "resolved") if ips else ([], "no_data")
+    except socket.gaierror as exc:
+        err_no = getattr(exc, "errno", 0)
+        if err_no in (11001, -2, 8):
+            return [], "nxdomain"
+        return [], "dns_error"
+    except Exception:
+        return [], "dns_error"
+
+
+def discover_nameservers(
     domain: str,
+    *,
+    resolver: Optional[MultiResolver] = None,
+    extra_nameservers: Iterable[str] = (),
+    allow_external_tools: bool = True,
+    timeout: float = 8.0,
     logger: Optional[DiagnosticLogger] = None,
+) -> List[Dict[str, object]]:
+    """
+    Discover ALL authoritative nameservers for `domain` by aggregating:
+      1. MultiResolver NS query across the fallback chain
+      2. dnspython NS query (when available)
+      3. `dig +short NS <domain>` (when installed & external tools enabled)
+      4. `extra_nameservers` (e.g., WHOIS / RDAP delegated nameservers)
+    Returns normalized, deduplicated entries with resolved IPs and source attribution.
+    """
+    norm_dom_out = validate_and_normalize_domain(domain)
+    norm_domain = norm_dom_out.normalized if norm_dom_out.is_valid else (domain or "").strip().lower().rstrip(".")
+    ns_sources: Dict[str, Set[str]] = {}
+
+    def _add(raw_ns: str, src: str) -> None:
+        cleaned = str(raw_ns or "").strip().rstrip(".").lower()
+        out = validate_and_normalize_domain(cleaned)
+        if out.is_valid:
+            ns_sources.setdefault(out.normalized, set()).add(src)
+
+    # 1. MultiResolver fallback chain (also supports mocked query_fn cleanly)
+    if resolver is not None:
+        query_fn = resolver._query_fn or resolver._dnspython_query
+        for ns_server in resolver._resolver_chain():
+            try:
+                st, vals = query_fn(norm_domain, "NS", ns_server, min(resolver.timeout, timeout))
+                if st == DnsStatus.RESOLVED and vals:
+                    for val in vals:
+                        _add(val, "dns:ns")
+                    break
+                if st == DnsStatus.NXDOMAIN:
+                    break
+            except Exception:
+                continue
+
+    # 2. Direct dnspython NS query (skipped if custom mock query_fn was supplied to resolver)
+    if _DNSPYTHON_AVAILABLE and (resolver is None or resolver._query_fn is None):
+        try:
+            res = dns.resolver.Resolver()
+            res.timeout = min(timeout, 5.0)
+            res.lifetime = min(timeout, 8.0)
+            for rdata in res.resolve(norm_domain, "NS"):
+                _add(str(rdata.target), "dnspython:ns")
+        except Exception:
+            pass
+
+    # 3. `dig +short NS <domain>` fallback/corroboration
+    if allow_external_tools and (resolver is None or resolver._query_fn is None):
+        dig_bin = find_executable(["dig"])
+        if dig_bin:
+            ns_out = run_subprocess_capture([dig_bin, "+short", "NS", norm_domain], timeout=max(5, int(timeout)), logger=logger)
+            for line in (ns_out or "").splitlines():
+                _add(line, "dig:ns")
+
+    # 4. WHOIS / RDAP delegated nameservers (or caller-provided NS hints)
+    for raw_ns in extra_nameservers or ():
+        _add(str(raw_ns), "whois/rdap")
+
+    entries: List[Dict[str, object]] = []
+    for ns_host in sorted(ns_sources.keys()):
+        ips, status = _resolve_ns_ips(ns_host, resolver=resolver)
+        entries.append({
+            "nameserver": ns_host,
+            "ips": ips,
+            "status": status,
+            "resolvable": status == "resolved" and bool(ips),
+            "sources": sorted(ns_sources[ns_host]),
+        })
+    return entries
+
+
+def _classify_axfr_error(exc: Exception) -> Tuple[str, str]:
+    txt = str(exc or "").strip()
+    low = txt.lower()
+    if any(k in low for k in ("timed out", "timeout")):
+        return "timeout", txt[:120] or "AXFR query timed out"
+    if any(k in low for k in ("refused", "notauth", "notimp", "servfail", "transfer failed", "xfr error", "transfererror", "expected rcode", "formerr")):
+        return "refused", txt[:120] or "zone transfer refused"
+    return "error", txt[:120] or exc.__class__.__name__
+
+
+def attempt_zone_transfer_detailed(
+    domain: str,
+    *,
+    resolver: Optional[MultiResolver] = None,
+    extra_nameservers: Iterable[str] = (),
+    allow_external_tools: bool = True,
     timeout: float = 10.0,
-) -> List[str]:
-    """Attempt DNS zone transfer (AXFR) against authoritative NS servers."""
-    found: Set[str] = set()
-    msg = f"    [ZoneTransfer] querying NS records for {domain}..."
+    logger: Optional[DiagnosticLogger] = None,
+) -> Dict[str, object]:
+    """
+    Discover ALL authoritative nameservers for `domain` and test DNS zone transfer (AXFR)
+    against every discovered nameserver, recording per-NS results and extracted records.
+    """
+    norm_dom_out = validate_and_normalize_domain(domain)
+    norm_domain = norm_dom_out.normalized if norm_dom_out.is_valid else (domain or "").strip().lower().rstrip(".")
+
+    msg = f"    [ZoneTransfer] discovering all NS records for {norm_domain}..."
     if logger:
         logger.info(msg, COLORS.Fore.CYAN)
     else:
         print(COLORS.Fore.CYAN + msg)
 
-    if _DNSPYTHON_AVAILABLE:
-        ns_list: List[str] = []
-        try:
-            res = dns.resolver.Resolver()
-            res.timeout = min(timeout, 5.0)
-            res.lifetime = min(timeout, 8.0)
-            for rdata in res.resolve(domain, "NS"):
-                ns_list.append(str(rdata.target).rstrip("."))
-        except Exception:
-            pass
+    ns_entries = discover_nameservers(
+        norm_domain,
+        resolver=resolver,
+        extra_nameservers=extra_nameservers,
+        allow_external_tools=allow_external_tools,
+        timeout=timeout,
+        logger=logger,
+    )
 
-        for ns in ns_list:
-            try:
-                z = dns.zone.from_xfr(dns.query.xfr(ns, domain, timeout=timeout))
-                for name in z.nodes.keys():
-                    n = str(name).rstrip(".")
-                    fqdn = domain if n == "@" else (n if is_in_scope(n, domain) else f"{n}.{domain}")
-                    outcome = validate_and_normalize_domain(fqdn)
-                    if outcome.is_valid and is_in_scope(outcome.normalized, domain):
-                        found.add(outcome.normalized)
-                if found:
-                    print(COLORS.Fore.GREEN + f"    [ZoneTransfer] SUCCESS on {ns}! {len(found)} records")
-            except Exception:
-                continue
-        if found:
-            return sorted(found)
+    if ns_entries:
+        ns_preview = ", ".join(
+            f"{e['nameserver']} ({','.join(e['ips'][:2])})" if e["ips"] else f"{e['nameserver']} ({e['status']})"
+            for e in ns_entries[:8]
+        )
+        more_s = f" (+{len(ns_entries) - 8} more)" if len(ns_entries) > 8 else ""
+        found_msg = f"    [ZoneTransfer] found {len(ns_entries)} nameserver(s) for {norm_domain}: {ns_preview}{more_s}"
+        if logger:
+            logger.info(found_msg, COLORS.Fore.CYAN)
+        else:
+            print(COLORS.Fore.CYAN + found_msg)
+    else:
+        none_msg = f"    [ZoneTransfer] no nameservers discovered for {norm_domain}"
+        if logger:
+            logger.warn(none_msg)
+        else:
+            print(COLORS.Fore.YELLOW + none_msg)
 
-    dig_bin = find_executable(["dig"])
-    if dig_bin:
-        ns_out = run_subprocess_capture([dig_bin, "+short", "NS", domain], timeout=10, logger=logger)
-        for ns in ns_out.splitlines():
-            ns_clean = ns.strip().rstrip(".")
-            if not ns_clean:
-                continue
-            axfr = run_subprocess_capture([dig_bin, "AXFR", domain, f"@{ns_clean}"], timeout=15, logger=logger)
-            for line in axfr.splitlines():
-                if not line.strip() or line.lstrip().startswith(";"):
+    dig_bin = find_executable(["dig"]) if allow_external_tools else None
+    found_hosts: Set[str] = set()
+    sample_records: List[Dict[str, str]] = []
+    seen_records: Set[Tuple[str, str, str]] = set()
+    attempts: List[Dict[str, object]] = []
+    vuln_servers: List[str] = []
+    total_records = 0
+
+    for entry in ns_entries:
+        ns_host = str(entry["nameserver"])
+        ips = list(entry["ips"])
+        ns_status = str(entry["status"])
+
+        if ns_status == "nxdomain":
+            attempts.append({
+                "nameserver": ns_host,
+                "ips": [],
+                "method": "dns",
+                "status": "unresolvable",
+                "record_count": 0,
+                "detail": "nameserver hostname returned NXDOMAIN (dangling NS check recommended)",
+            })
+            if logger:
+                logger.warn(f"    [ZoneTransfer] {ns_host}: unresolvable (NXDOMAIN)")
+            continue
+
+        ns_hosts_found: Set[str] = set()
+        ns_rec_count = 0
+        axfr_status = "error"
+        axfr_detail = "no AXFR client available (install dnspython or dig)"
+        method_used = "none"
+
+        # 1. Try dnspython AXFR against resolved IP(s) first, then hostname fallback
+        if _DNSPYTHON_AVAILABLE:
+            method_used = "dnspython"
+            xfr_targets = ips[:2] if ips else [ns_host]
+            for target_addr in xfr_targets:
+                try:
+                    z = dns.zone.from_xfr(dns.query.xfr(target_addr, norm_domain, timeout=timeout))
+                    for name, node in z.nodes.items():
+                        raw_name = str(name).strip()
+                        is_abs = raw_name.endswith(".")
+                        n = raw_name.rstrip(".")
+                        if n == "@":
+                            fqdn = norm_domain
+                        elif is_abs:
+                            fqdn = n
+                        else:
+                            fqdn = n if is_in_scope(n, norm_domain) else f"{n}.{norm_domain}"
+                        outcome = validate_and_normalize_domain(fqdn)
+                        if outcome.is_valid and is_in_scope(outcome.normalized, norm_domain):
+                            ns_hosts_found.add(outcome.normalized)
+                        for rdataset in node.rdatasets:
+                            rtype = dns.rdatatype.to_text(rdataset.rdtype)
+                            for rdata in rdataset:
+                                val = str(rdata).strip()
+                                ns_rec_count += 1
+                                rec_key = (fqdn.lower(), rtype, val[:120])
+                                if rec_key not in seen_records and len(sample_records) < 50:
+                                    seen_records.add(rec_key)
+                                    sample_records.append({"name": fqdn.lower(), "type": rtype, "value": val[:160]})
+                    if ns_rec_count > 0 or ns_hosts_found:
+                        axfr_status = "vulnerable"
+                        axfr_detail = f"AXFR allowed via {target_addr} ({ns_rec_count} record(s), {len(ns_hosts_found)} host(s))"
+                        break
+                    axfr_status = "refused"
+                    axfr_detail = f"empty zone transfer response from {target_addr}"
+                except Exception as exc:
+                    axfr_status, axfr_detail = _classify_axfr_error(exc)
+                    if axfr_status == "refused":
+                        break
+
+        # 2. Fallback to `dig AXFR` if dnspython unavailable or failed with non-refusal error
+        if axfr_status not in ("vulnerable", "refused") and dig_bin:
+            method_used = "dig"
+            axfr_raw = run_subprocess_capture([dig_bin, "AXFR", norm_domain, f"@{ns_host}"], timeout=max(10, int(timeout) + 5), logger=logger)
+            low_raw = (axfr_raw or "").lower()
+            dig_recs = 0
+            dig_hosts: Set[str] = set()
+            for line in (axfr_raw or "").splitlines():
+                ls = line.strip()
+                if not ls or ls.startswith(";"):
                     continue
-                parts = line.split()
-                if len(parts) >= 4:
+                parts = ls.split()
+                if len(parts) >= 5 and parts[2].upper() == "IN":
                     outcome = validate_and_normalize_domain(parts[0])
-                    if outcome.is_valid and is_in_scope(outcome.normalized, domain):
-                        found.add(outcome.normalized)
-        if found:
-            print(COLORS.Fore.GREEN + f"    [ZoneTransfer] {len(found)} records via dig")
+                    if outcome.is_valid and is_in_scope(outcome.normalized, norm_domain):
+                        dig_hosts.add(outcome.normalized)
+                    dig_recs += 1
+                    rec_key = (parts[0].rstrip(".").lower(), parts[3].upper(), " ".join(parts[4:])[:120])
+                    if rec_key not in seen_records and len(sample_records) < 50:
+                        seen_records.add(rec_key)
+                        sample_records.append({
+                            "name": parts[0].rstrip(".").lower(),
+                            "type": parts[3].upper(),
+                            "value": " ".join(parts[4:])[:160],
+                        })
+            if dig_recs > 0:
+                axfr_status = "vulnerable"
+                ns_rec_count = dig_recs
+                ns_hosts_found.update(dig_hosts)
+                axfr_detail = f"AXFR allowed via dig ({dig_recs} record(s), {len(dig_hosts)} host(s))"
+            elif any(k in low_raw for k in ("transfer failed", "refused", "notauth", "notimp", "servfail")):
+                axfr_status = "refused"
+                axfr_detail = "zone transfer refused (dig)"
+            elif "timed out" in low_raw or "no servers could be reached" in low_raw:
+                axfr_status = "timeout"
+                axfr_detail = "dig AXFR timed out / unreachable"
+            elif not axfr_raw.strip() and axfr_status == "error":
+                axfr_detail = "empty dig AXFR response"
 
-    if not found:
-        print(COLORS.Fore.YELLOW + "    [ZoneTransfer] no zone transfer succeeded (expected)")
-    return sorted(found)
+        found_hosts.update(ns_hosts_found)
+        total_records += ns_rec_count
+        if axfr_status == "vulnerable":
+            vuln_servers.append(ns_host)
+            win_msg = f"    [ZoneTransfer] VULNERABLE on {ns_host} ({norm_domain}): {ns_rec_count} record(s), {len(ns_hosts_found)} host(s)"
+            if logger:
+                logger.warn(win_msg)
+            else:
+                print(COLORS.Fore.RED + win_msg)
+        elif logger:
+            tone = COLORS.Fore.GREEN if axfr_status == "refused" else COLORS.Fore.YELLOW
+            logger.info(f"    [ZoneTransfer] {norm_domain} @ {ns_host}: {axfr_status} ({axfr_detail})", tone)
+
+        attempts.append({
+            "nameserver": ns_host,
+            "ips": ips,
+            "method": method_used,
+            "status": axfr_status,
+            "record_count": ns_rec_count,
+            "detail": axfr_detail,
+        })
+
+    if not vuln_servers and ns_entries:
+        ok_msg = f"    [ZoneTransfer] no zone transfer succeeded on {norm_domain} across {len(ns_entries)} NS (expected)"
+        if logger:
+            logger.info(ok_msg, COLORS.Fore.GREEN)
+        else:
+            print(COLORS.Fore.YELLOW + ok_msg)
+
+    return {
+        "domain": norm_domain,
+        "nameservers": ns_entries,
+        "attempts": attempts,
+        "vulnerable": bool(vuln_servers),
+        "vulnerable_servers": vuln_servers,
+        "discovered_hosts": sorted(found_hosts),
+        "records_count": total_records,
+        "sample_records": sample_records,
+    }
+
+
+def attempt_zone_transfer(
+    domain: str,
+    logger: Optional[DiagnosticLogger] = None,
+    timeout: float = 10.0,
+) -> List[str]:
+    """Attempt DNS zone transfer (AXFR) against all authoritative NS servers (legacy List[str] API)."""
+    res = attempt_zone_transfer_detailed(domain, logger=logger, timeout=timeout)
+    return list(res["discovered_hosts"])
 
 
 def _python_resolve_candidates(

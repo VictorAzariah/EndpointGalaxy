@@ -56,6 +56,10 @@ def _tone_for_value(value: Any) -> str:
         if code >= 500:
             return "danger"
         return "muted"
+    if txt in ("vulnerable", "axfr allowed"):
+        return "danger"
+    if txt in ("refused", "refused (secure)"):
+        return "good"
     if any(k in txt for k in ("high", "critical", "rejected", "tls_error", "quota", "invalid", "manually_verified", "expired", "dangling", "missing registrar", "+all", "secret", "takeover", "cve", "private key")):
         return "danger"
     if any(k in txt for k in ("medium", "potential", "timeout", "rate limit", "unresolved", "403", "warning", "unavailable", "missing", "unsigned", "weak", "unprivileged", "skipped", "sensitive", "whois", "dns / mx", "email auth", "tls", "http security", "well-known", "protected / error")):
@@ -251,7 +255,29 @@ def build_juicy_highlights(report_data: Dict[str, Any]) -> List[Dict[str, str]]:
         score_s = f" (score {score})" if score is not None else ""
         _add(prio, "Sensitive URL", s.get("url", ""), f"{s.get('category', '')}{score_s}{http_s}: {s.get('reason', '')}", "Seg 4 · Sensitive")
 
-    # 8. WHOIS & DNS/MX risks
+    # 8. WHOIS, DNS/MX & Zone Transfer (AXFR) risks
+    for zt in ctx["zone_transfers"]:
+        if not isinstance(zt, dict):
+            continue
+        zdom = str(zt.get("domain") or ctx["target"])
+        if zt.get("vulnerable"):
+            vs = ", ".join(zt.get("vulnerable_servers") or []) or "authoritative NS"
+            _add(
+                "Critical",
+                "Zone Transfer (AXFR)",
+                zdom,
+                f"AXFR allowed on {vs} ({zt.get('records_count', 0)} record(s), {len(zt.get('discovered_hosts') or [])} host(s))",
+                "Seg 7 · NS & AXFR",
+            )
+        for att in zt.get("attempts") or []:
+            if isinstance(att, dict) and str(att.get("status") or "").lower() == "unresolvable":
+                _add(
+                    "High",
+                    "Dangling Nameserver",
+                    str(att.get("nameserver") or zdom),
+                    f"Nameserver for {zdom} returned NXDOMAIN ({att.get('detail', '')})",
+                    "Seg 7 · NS & AXFR",
+                )
     for v in (recon.get("whois") or {}).get("vulnerabilities") or []:
         _add(_norm_priority(v.get("severity"), "Medium"), "WHOIS Risk", ctx["target"], f"{v.get('check', '')}: {v.get('detail', '')}", "Seg 7 · WHOIS")
     for v in (recon.get("dns_mx_audit") or {}).get("vulnerabilities") or []:
@@ -364,7 +390,40 @@ def _unpack_report(report_data: Dict[str, Any]) -> Dict[str, Any]:
         "src_errors": endpoints.get("source_errors") or {},
         "dir_scan": report_data.get("dir_scan") or {},
         "nuclei_scan": report_data.get("nuclei_scan") or {},
+        "zone_transfers": report_data.get("zone_transfers") or (report_data.get("recon") or {}).get("zone_transfers") or [],
     }
+
+
+def _extract_ns_axfr_rows(zone_transfers: Sequence[Dict[str, Any]]) -> List[Tuple[str, str, str, str, str, int, str]]:
+    rows: List[Tuple[str, str, str, str, str, int, str]] = []
+    for zt in zone_transfers or ():
+        if not isinstance(zt, dict):
+            continue
+        dom = str(zt.get("domain") or "")
+        attempts_by_ns = {
+            str(a.get("nameserver") or "").lower().rstrip("."): a
+            for a in (zt.get("attempts") or ())
+            if isinstance(a, dict)
+        }
+        ns_entries = zt.get("nameservers") or []
+        if ns_entries:
+            for ns_e in ns_entries:
+                if not isinstance(ns_e, dict):
+                    continue
+                ns_name = str(ns_e.get("nameserver") or "")
+                att = attempts_by_ns.get(ns_name.lower().rstrip(".")) or {}
+                rows.append((
+                    dom,
+                    ns_name,
+                    ", ".join(ns_e.get("ips") or []) or str(ns_e.get("status") or "-"),
+                    ", ".join(ns_e.get("sources") or []) or "-",
+                    str(att.get("status") or "not_tested"),
+                    int(att.get("record_count") or 0),
+                    str(att.get("detail") or "-"),
+                ))
+        else:
+            rows.append((dom, "-", "-", "-", "no_ns", 0, "no authoritative nameservers discovered"))
+    return rows
 
 
 def _extract_recon_rows(recon: Dict[str, Any]) -> Dict[str, Any]:
@@ -701,6 +760,7 @@ def print_segmented_cli_report(
     nuclei_scan = ctx["nuclei_scan"]
     nuc_findings = nuclei_scan.get("findings") or []
     nuc_errors = nuclei_scan.get("errors") or []
+    ns_axfr_rows = _extract_ns_axfr_rows(ctx["zone_transfers"])
     highlights = report_data.get("potentially_vulnerable_or_interesting")
     if highlights is None:
         highlights = build_juicy_highlights(report_data)
@@ -735,6 +795,9 @@ def print_segmented_cli_report(
         kv_rows.append(("Directory Scan Findings", len(ds_findings)))
     if nuclei_scan.get("enabled") or nuc_findings:
         kv_rows.append(("Nuclei Findings", len(nuc_findings)))
+    if ns_axfr_rows:
+        axfr_v = sum(1 for r in ns_axfr_rows if r[4] == "vulnerable")
+        kv_rows.append(("Nameservers / AXFR Vuln", f"{sum(1 for r in ns_axfr_rows if r[1] != '-')} / {axfr_v}"))
     _print_cli_table(["Metric", "Count"], kv_rows, col_widths=(36, 12), empty_msg="")
 
     max_hl = len(highlights) if verbose else min(len(highlights), 60)
@@ -958,6 +1021,15 @@ def print_segmented_cli_report(
             if r_ctx["dns_vulns"]:
                 _print_cli_table(["Severity", "DNS/MX Risk", "Detail"], r_ctx["dns_vulns"], col_widths=(10, 30, 62), tone_cols=(0,))
 
+        if ns_axfr_rows:
+            safe_print(COLORS.Style.BRIGHT + COLORS.Fore.CYAN + f"\n  [7B-2] Authoritative Nameservers & DNS Zone Transfer (AXFR) ({len(ns_axfr_rows)})")
+            _print_cli_table(
+                ["Domain", "Nameserver", "IP(s)", "Sources", "AXFR", "Recs", "Detail"],
+                [(r[0], r[1], r[2], r[3], r[4], r[5], r[6]) for r in ns_axfr_rows],
+                col_widths=(16, 22, 16, 12, 11, 5, 22),
+                tone_cols=(4,),
+            )
+
         if r_ctx["rev_rows"] or r_ctx["cloud_rows"]:
             safe_print(COLORS.Style.BRIGHT + COLORS.Fore.CYAN + "\n  [7C] Reverse IP & Shodan / Censys Enumeration")
             if r_ctx["rev_rows"]:
@@ -1060,6 +1132,14 @@ def print_segmented_cli_report(
                     _print_cli_table(["High-Value Subdomain", "Keywords"], r_ctx["hv_subs"], col_widths=(48, 54))
                 if r_ctx["dork_rows"]:
                     _print_cli_table(["Engine", "Ready-to-Use Pivot Query"], r_ctx["dork_rows"], col_widths=(22, 80))
+    elif ns_axfr_rows:
+        _print_cli_section("AUTHORITATIVE NAMESERVERS & DNS ZONE TRANSFER (AXFR)", f"rows={len(ns_axfr_rows)}")
+        _print_cli_table(
+            ["Domain", "Nameserver", "IP(s)", "Sources", "AXFR", "Recs", "Detail"],
+            [(r[0], r[1], r[2], r[3], r[4], r[5], r[6]) for r in ns_axfr_rows],
+            col_widths=(16, 22, 16, 12, 11, 5, 22),
+            tone_cols=(4,),
+        )
 
     if report_data.get("mode") in ("endpoints", "both"):
         _print_cli_section("ENDPOINT DISCOVERY & BREAKDOWN")
@@ -1280,6 +1360,7 @@ def render_html_report(report_data: Dict[str, Any]) -> str:
     nuclei_scan = ctx["nuclei_scan"]
     nuc_findings = nuclei_scan.get("findings") or []
     nuc_errors = nuclei_scan.get("errors") or []
+    ns_axfr_rows = _extract_ns_axfr_rows(ctx["zone_transfers"])
     highlights = report_data.get("potentially_vulnerable_or_interesting")
     if highlights is None:
         highlights = build_juicy_highlights(report_data)
@@ -1514,6 +1595,13 @@ def render_html_report(report_data: Dict[str, Any]) -> str:
     dns_rec_table = _html_table(["Record Type", "Values"], r_ctx["dns_rows"], badge_cols=(0,), mono_cols=(1,), empty_msg="DNS/MX posture audit not executed.")
     mx_rec_table = _html_table(["Pref", "Mail Exchange", "Resolved IP(s)"], r_ctx["mx_rows"], badge_cols=(2,), mono_cols=(1, 2), empty_msg="No MX records found.")
     dns_vuln_table = _html_table(["Severity", "DNS/MX Risk", "Detail"], r_ctx["dns_vulns"], badge_cols=(0,), empty_msg="No DNS/MX configuration weaknesses detected.")
+    ns_axfr_table = _html_table(
+        ["Domain", "Nameserver", "Resolved IP(s)", "Sources", "AXFR Status", "Records", "Detail"],
+        ns_axfr_rows,
+        badge_cols=(4,),
+        mono_cols=(0, 1, 2),
+        empty_msg="No authoritative nameserver / AXFR checks recorded.",
+    )
     rev_ip_table = _html_table(["IP", "PTR", "Known Hosts", "In-Scope", "Co-Hosted (External)", "Passive Ports", "CVEs", "Sources"], r_ctx["rev_rows"], mono_cols=(0, 1, 2, 5, 6), empty_msg="No Reverse IP enumeration records.")
     shodan_censys_table = _html_table(["Provider", "IP", "Hosts", "Ports", "CVEs", "Banner / Metadata"], r_ctx["cloud_rows"], badge_cols=(0,), mono_cols=(1, 3, 4), empty_msg="No Shodan / Censys service entries.")
     email_table = _html_table(["Email Address", "Discovered At (Source / URL)", "Context"], r_ctx["email_rows"], mono_cols=(0, 1), empty_msg="No surface-web emails scraped.")
@@ -1956,6 +2044,8 @@ h3 {{ margin: 18px 0 10px; font-size: 15px; color: #cbd5e1; }}
     {mx_rec_table}
     <h3>7.4 DNS / MX Configuration Risks ({len(r_ctx['dns_vulns'])})</h3>
     {dns_vuln_table}
+    <h3>7.4b Authoritative Nameservers &amp; DNS Zone Transfer (AXFR) ({len(ns_axfr_rows)})</h3>
+    {ns_axfr_table}
     <h3>7.5 Surface-Web Scraped Emails &amp; Exact Source Attribution ({len(r_ctx['email_rows'])})</h3>
     {email_table}
     <h3>7.6 GitHub Recon — Discovered Repositories ({len(r_ctx['gh_repos'])})</h3>
@@ -2186,6 +2276,7 @@ def build_docx_bytes(report_data: Dict[str, Any]) -> bytes:
     nuclei_scan = ctx["nuclei_scan"]
     nuc_findings = nuclei_scan.get("findings") or []
     nuc_errors = nuclei_scan.get("errors") or []
+    ns_axfr_rows = _extract_ns_axfr_rows(ctx["zone_transfers"])
     highlights = report_data.get("potentially_vulnerable_or_interesting")
     if highlights is None:
         highlights = build_juicy_highlights(report_data)
@@ -2572,6 +2663,15 @@ def build_docx_bytes(report_data: Dict[str, Any]) -> bytes:
     parts.append(_docx_sub_header("7.2 DNS & MX Record Audit"))
     parts.append(_docx_table(["Type", "Records"], r_ctx["dns_rows"], col_widths_dxa=(1800, 13560), tone_cols=(0,), mono_cols=(1,), empty_msg="DNS/MX audit not run."))
     parts.append(_docx_table(["Severity", "DNS/MX Risk", "Detail"], r_ctx["dns_vulns"], col_widths_dxa=(1400, 3600, 10360), tone_cols=(0,), empty_msg="No DNS/MX configuration issues flagged."))
+    parts.append(_docx_sub_header(f"7.2b Authoritative Nameservers & DNS Zone Transfer (AXFR) ({len(ns_axfr_rows)})"))
+    parts.append(_docx_table(
+        ["Domain", "Nameserver", "Resolved IP(s)", "Sources", "AXFR", "Recs", "Detail"],
+        ns_axfr_rows,
+        col_widths_dxa=(2100, 2900, 2200, 1800, 1600, 800, 3960),
+        tone_cols=(4,),
+        mono_cols=(0, 1, 2),
+        empty_msg="No authoritative nameserver / AXFR checks recorded.",
+    ))
 
     parts.append(_docx_sub_header(f"7.3 Surface-Web Scraped Emails ({len(r_ctx['email_rows'])})"))
     parts.append(_docx_table(["Email Address", "Discovered At (Source / URL)", "Context"], r_ctx["email_rows"], col_widths_dxa=(4200, 6400, 4760), mono_cols=(0, 1), empty_msg="No emails discovered."))
@@ -3050,6 +3150,7 @@ def build_pdf_bytes(report_data: Dict[str, Any]) -> bytes:
     nuclei_scan = ctx["nuclei_scan"]
     nuc_findings = nuclei_scan.get("findings") or []
     nuc_errors = nuclei_scan.get("errors") or []
+    ns_axfr_rows = _extract_ns_axfr_rows(ctx["zone_transfers"])
     highlights = report_data.get("potentially_vulnerable_or_interesting")
     if highlights is None:
         highlights = build_juicy_highlights(report_data)
@@ -3363,6 +3464,15 @@ def build_pdf_bytes(report_data: Dict[str, Any]) -> bytes:
     pdf.draw_sub_heading("7.2 DNS & MX Record Audit")
     pdf.draw_table(["Type", "Records"], r_ctx["dns_rows"], col_widths=(88.0, 690.0), tone_cols=(0,), mono_cols=(1,), empty_msg="DNS/MX audit not executed.")
     pdf.draw_table(["Severity", "DNS/MX Risk", "Detail"], r_ctx["dns_vulns"], col_widths=(72.0, 190.0, 516.0), tone_cols=(0,), empty_msg="No DNS/MX configuration risks flagged.")
+    pdf.draw_sub_heading(f"7.2b Authoritative Nameservers & DNS Zone Transfer (AXFR) ({len(ns_axfr_rows)})")
+    pdf.draw_table(
+        ["Domain", "Nameserver", "Resolved IP(s)", "Sources", "AXFR", "Recs", "Detail"],
+        ns_axfr_rows,
+        col_widths=(106.0, 146.0, 110.0, 92.0, 80.0, 42.0, 202.0),
+        tone_cols=(4,),
+        mono_cols=(0, 1, 2),
+        empty_msg="No authoritative nameserver / AXFR checks recorded.",
+    )
 
     pdf.draw_sub_heading(f"7.3 Surface-Web Scraped Emails ({len(r_ctx['email_rows'])})")
     pdf.draw_table(["Email Address", "Discovered At (Source / URL)", "Context"], r_ctx["email_rows"], col_widths=(210.0, 320.0, 248.0), mono_cols=(0, 1), empty_msg="No surface-web emails scraped.")

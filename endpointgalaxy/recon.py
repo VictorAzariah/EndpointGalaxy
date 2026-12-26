@@ -16,7 +16,7 @@ from urllib.parse import quote as url_quote
 from urllib.parse import urlparse
 
 from .config import get_managed_tools_dir
-from .dns_engine import MultiResolver, _DNSPYTHON_AVAILABLE
+from .dns_engine import MultiResolver, _DNSPYTHON_AVAILABLE, attempt_zone_transfer_detailed
 from .js_secrets import _mask_found_secret, scan_file_content
 from .models import DnsStatus
 from .passive_redteam import run_extended_passive_redteam_checks
@@ -28,7 +28,7 @@ from .utils import (
     http_request_with_retry,
     run_subprocess_detailed,
 )
-from .validation import is_in_scope, looks_like_filename_noise, validate_and_normalize_domain
+from .validation import _get_extractor, is_in_scope, looks_like_filename_noise, validate_and_normalize_domain
 
 _EMAIL_RE = re.compile(r"\b([A-Za-z0-9][A-Za-z0-9._%+\-]{0,63}@[A-Za-z0-9.\-]+\.[A-Za-z]{2,24})\b")
 _IGNORE_EMAIL_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".css", ".js", ".woff", ".woff2", ".ttf", ".map", ".mp4")
@@ -1611,6 +1611,124 @@ def run_nmap_port_scans(
 
 # ── Unified Orchestrator for Company / Mode Both Recon Suite ──────────────────
 
+def _apex_domain_for_axfr(host: str) -> str:
+    """Return registered apex domain for zone-transfer auditing (handles multi-part TLDs)."""
+    out = validate_and_normalize_domain(host)
+    norm = out.normalized if out.is_valid else (host or "").strip().lower().rstrip(".")
+    if not norm:
+        return ""
+    extractor = _get_extractor()
+    if extractor is not None:
+        try:
+            ext = extractor(norm)
+            if ext.domain and ext.suffix:
+                return f"{ext.domain}.{ext.suffix}".lower()
+        except Exception:
+            pass
+    parts = norm.split(".")
+    return ".".join(parts[-2:]) if len(parts) >= 2 else norm
+
+
+def audit_nameservers_and_zone_transfers(
+    primary_domain: str,
+    *,
+    company_domains: Sequence[str] = (),
+    whois_nameservers: Iterable[str] = (),
+    existing_results: Optional[Sequence[Dict[str, Any]]] = None,
+    resolver: Optional[MultiResolver] = None,
+    allow_external_tools: bool = True,
+    timeout: float = 10.0,
+    max_domains: int = 20,
+    zt_fn: Optional[Callable[..., Dict[str, Any]]] = None,
+    logger: Optional[DiagnosticLogger] = None,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """
+    Discover ALL authoritative nameservers and test DNS zone transfer (AXFR) across
+    the primary domain and unique registered apexes of verified company domains.
+    Reuses existing Phase 5 results for `primary_domain` unless WHOIS found extra NS.
+    """
+    runner = zt_fn or attempt_zone_transfer_detailed
+    existing_map: Dict[str, Dict[str, Any]] = {}
+    for entry in existing_results or ():
+        if isinstance(entry, dict) and entry.get("domain"):
+            existing_map[str(entry["domain"]).strip().lower().rstrip(".")] = entry
+
+    ordered_domains: List[str] = []
+    seen_doms: Set[str] = set()
+    p_out = validate_and_normalize_domain(primary_domain)
+    p_norm = p_out.normalized if p_out.is_valid else (primary_domain or "").strip().lower().rstrip(".")
+    if p_norm:
+        seen_doms.add(p_norm)
+        ordered_domains.append(p_norm)
+
+    for raw_d in company_domains or ():
+        apex = _apex_domain_for_axfr(str(raw_d))
+        if apex and apex not in seen_doms:
+            seen_doms.add(apex)
+            ordered_domains.append(apex)
+        if len(ordered_domains) >= max(1, int(max_domains)):
+            break
+
+    whois_ns_norm = [
+        validate_and_normalize_domain(str(n)).normalized
+        for n in (whois_nameservers or ())
+        if validate_and_normalize_domain(str(n)).is_valid
+    ]
+
+    zt_results: List[Dict[str, Any]] = []
+    flat_ns: List[Dict[str, Any]] = []
+
+    for dom in ordered_domains:
+        extra_ns = whois_ns_norm if dom == p_norm else ()
+        cached = existing_map.get(dom)
+        can_reuse = False
+        if cached is not None:
+            cached_ns = {
+                str(e.get("nameserver") or "").lower().rstrip(".")
+                for e in (cached.get("nameservers") or ())
+                if isinstance(e, dict)
+            }
+            missing_whois_ns = [n for n in extra_ns if n not in cached_ns]
+            if not missing_whois_ns:
+                can_reuse = True
+        if can_reuse and cached is not None:
+            res = cached
+        else:
+            res = runner(
+                dom,
+                resolver=resolver,
+                extra_nameservers=extra_ns,
+                allow_external_tools=allow_external_tools,
+                timeout=timeout,
+                logger=logger,
+            )
+        zt_results.append(res)
+
+        attempt_by_ns = {
+            str(a.get("nameserver") or "").lower().rstrip("."): a
+            for a in (res.get("attempts") or ())
+            if isinstance(a, dict)
+        }
+        for ns_entry in res.get("nameservers") or ():
+            if not isinstance(ns_entry, dict):
+                continue
+            ns_name = str(ns_entry.get("nameserver") or "").lower().rstrip(".")
+            att = attempt_by_ns.get(ns_name) or {}
+            flat_ns.append({
+                "domain": dom,
+                "nameserver": ns_name,
+                "ips": list(ns_entry.get("ips") or []),
+                "sources": list(ns_entry.get("sources") or []),
+                "resolvable": bool(ns_entry.get("resolvable")),
+                "axfr_status": str(att.get("status") or "not_tested"),
+                "record_count": int(att.get("record_count") or 0),
+                "method": str(att.get("method") or ""),
+                "detail": str(att.get("detail") or ""),
+            })
+
+    return zt_results, flat_ns
+
+
 def run_comprehensive_recon(
     domain: str,
     *,
@@ -1621,6 +1739,9 @@ def run_comprehensive_recon(
     crawled_bodies: Optional[Dict[str, Tuple[int, str, str]]] = None,
     crawled_urls: Iterable[str] = (),
     subdomain_names: Sequence[str] = (),
+    company_domains: Sequence[str] = (),
+    zone_transfer_results: Optional[Sequence[Dict[str, Any]]] = None,
+    zt_fn: Optional[Callable[..., Dict[str, Any]]] = None,
     resolver: Optional[MultiResolver] = None,
     logger: Optional[DiagnosticLogger] = None,
 ) -> Dict[str, Any]:
@@ -1637,6 +1758,8 @@ def run_comprehensive_recon(
         "enabled": True,
         "whois": {},
         "dns_mx_audit": {},
+        "nameservers": [],
+        "zone_transfers": [],
         "reverse_ip": [],
         "shodan_censys_services": [],
         "emails": [],
@@ -1659,6 +1782,24 @@ def run_comprehensive_recon(
         if logger:
             logger.info(f"[Recon: DNS & MX Audit] Checking A/AAAA/NS/MX/TXT/DMARC/CAA on {domain}...", COLORS.Fore.MAGENTA)
         recon_out["dns_mx_audit"] = audit_dns_and_mx(domain, resolver=resolver, timeout=min(timeout, 6.0))
+
+    if not getattr(args, "no_zone_transfer", False):
+        if logger:
+            logger.info("[Recon: Nameservers & DNS Zone Transfer (AXFR)] Discovering all NS records & testing AXFR across primary + company domains...", COLORS.Fore.MAGENTA)
+        whois_ns = (recon_out.get("whois") or {}).get("name_servers") or ()
+        zt_list, ns_flat = audit_nameservers_and_zone_transfers(
+            domain,
+            company_domains=company_domains,
+            whois_nameservers=whois_ns,
+            existing_results=zone_transfer_results,
+            resolver=resolver,
+            allow_external_tools=allow_ext,
+            timeout=min(timeout, 10.0),
+            zt_fn=zt_fn,
+            logger=logger,
+        )
+        recon_out["zone_transfers"] = zt_list
+        recon_out["nameservers"] = ns_flat
 
     if not getattr(args, "no_reverse_ip", False) and host_ips:
         if logger:
